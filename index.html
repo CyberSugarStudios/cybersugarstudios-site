@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CyberSugar Studios</title>
-<meta name="description" content="CyberSugar Studios is a small indie game studio making video games and tabletop role-playing games, including Solais and the APX TTRPG engine.">
+<meta name="description" content="CyberSugar Studios is a small indie game studio making video games and tabletop role-playing games, including Interim, Solais, and the APX TTRPG engine.">
 <meta property="og:title" content="CyberSugar Studios">
-<meta property="og:description" content="Games you'll crave. Home of Solais and the APX tabletop RPG engine.">
+<meta property="og:description" content="Games you'll crave. Home of Interim, Solais, and the APX tabletop RPG engine.">
 <meta property="og:url" content="https://cybersugarstudios.com/">
 <meta property="og:image" content="https://cybersugarstudios.com/images/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -80,8 +80,8 @@
   .award .rank sup { font-size: .9rem; }
   .award .what { font-weight: 800; line-height: 1.35; }
   .award .what small { display: block; color: var(--muted); font-weight: 600; font-size: .85rem; }
-  .soon { margin-top: 18px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; }
-  .soon h3 { margin: 0; font-size: 1.1rem; }
+  .feature + .feature { margin-top: 18px; }
+  .feature .badge { margin-bottom: 10px; }
   .badge { display: inline-block; font-size: .72rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; color: var(--cyan); border: 1px solid rgba(0,252,252,.45); border-radius: 999px; padding: 2px 10px; }
   .more { display: inline-block; margin-top: 20px; font-weight: 800; color: var(--cyan); text-decoration: none; }
   .more:hover { text-decoration: underline; }
@@ -154,6 +154,18 @@
 
   <section id="video-games" class="block">
     <h2 class="head">Video Games</h2>
+    <article class="feature game">
+      <a class="art keyart has-img" href="https://cybersugarstudios.itch.io/interim" aria-label="Play Interim on itch.io" target="_blank" rel="noopener"><img src="images/interim.jpg" alt="Interim title art: the game's name glows across a window at night" width="630" height="500"><span>Interim</span><small class="go">Play on itch.io ↗</small></a>
+      <div class="copy">
+        <span class="badge">New</span>
+        <h3>Interim</h3>
+        <p class="tag">Not everything lost is gone…</p>
+        <p class="desc">Step into a world caught between what is and what once was. Wander through Emily's home, revisit fragments of the past, and shift between overlapping realities to solve environmental puzzles in this narrative adventure with subtle psychological horror.</p>
+        <a class="award" href="https://itch.io/jam/game-off-2026/rate/5320224" target="_blank" rel="noopener">
+          <span class="what">Made in one month for GitHub Game Off 2026<small>Theme: “Shift” · See our jam entry →</small></span>
+        </a>
+      </div>
+    </article>
     <article class="feature">
       <a class="art keyart has-img" href="https://cybersugarstudios.itch.io/solais" aria-label="Play Solais on itch.io" target="_blank" rel="noopener"><img src="images/solais.jpg" alt="Solais: a lighthouse keeper walks toward the lighthouse's beam, carrying someone in his arms" width="1200" height="952"><span>Solais</span><small class="go">Play on itch.io ↗</small></a>
       <div class="copy">
@@ -165,10 +177,6 @@
         </a>
       </div>
     </article>
-    <div class="soon">
-      <span class="badge">Coming soon</span>
-      <h3>GitHub Game Off 2026</h3>
-    </div>
     <a class="more" href="https://cybersugarstudios.itch.io" target="_blank" rel="noopener">Find our games on itch.io →</a>
   </section>
 
