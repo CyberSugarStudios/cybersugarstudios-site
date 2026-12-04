@@ -1,35 +1,242 @@
 # Team portal setup
 
-The portal lives at **cybersugarstudios.com/portal/**. Nothing on the main site links to it.
+The portal lives at **cybersugarstudios.com/portal/**. Nothing on the main site links to it. Until you finish Part 1, it opens in **demo mode**: sample people and projects, saved only in the visitor's browser. (`/portal/?demo` opens the demo any time.)
 
-- `portal/` is the app. It's plain HTML, CSS, and JavaScript served by GitHub Pages, with no build step.
-- `portal-backend/` holds the Firestore security rules, the email notification functions, and the tests. You deploy these from your computer with the Firebase CLI.
+- **Part 1: Sign-in and database.** Required, about 30 minutes, all in the Firebase console. No terminal.
+- **Part 2: Upload to Drive.** Optional, about 15 minutes. Without it, people paste Drive links by hand.
+- **Part 3: Email notifications.** Optional, about 20 minutes. Needs the pay-as-you-go plan, and is the only part that uses a terminal.
 
-Until Firebase is set up, `/portal/` opens in **demo mode**: sample people and projects, saved only in your browser. You can open the demo any time with `/portal/?demo`.
+## Keeping APX safe
 
-Plan on about 30 minutes for steps 1 to 6. Steps 7 and 8 are optional and can wait.
+The portal gets its **own, new Firebase project**. Don't add it to the APX project. Two Firebase projects share nothing except your Google login and, if you choose, a billing account. Sign-in users, allowed domains, the database, security rules, functions, secrets, API keys, and the plan are all separate per project. Nothing you set up for the portal changes APX, as long as each step happens in the portal project.
 
-## 1. Create the Firebase project
+Three habits keep it that way:
 
-1. Go to [console.firebase.google.com](https://console.firebase.google.com) and choose **Create a project**. Name it something like `cybersugar-portal`. Google Analytics isn't needed.
-2. Open **Project settings → General → Your apps**, choose the web icon (`</>`), and register an app named "Team portal". Hosting isn't needed: GitHub Pages serves the site.
-3. Copy the `firebaseConfig` values it shows into `portal/js/config.js`. These values are public identifiers, not secrets. The security rules decide what each person can see and change.
+1. **Firebase console:** before each step, check the project name at the top left of the page. The address bar should read `console.firebase.google.com/project/YOUR-PORTAL-ID/…`.
+2. **Google Cloud console** (Part 2 only): check the project picker at the top of the page. The address bar should end with `project=YOUR-PORTAL-ID`.
+3. **Command line** (Part 3 only): only use the `npm run …` commands in this guide. They always target the project ID in `portal/js/config.js`. They show you that project's name and make you type its ID before anything runs, and they refuse `--project` and `--force`. Don't run plain `firebase deploy` in this folder.
 
-## 2. Turn on Google sign-in
+The one step that could hurt APX is **Step 5 (pasting the rules)**: rules pasted into the APX project would replace APX's rules. Do it only when the top left of the console says **CyberSugar Team Portal**. Everything else either can't reach APX (the `npm run` commands) or only adds something you can delete again (a web app or a domain added in the wrong project).
 
-1. **Build → Authentication → Get started → Sign-in method → Google → Enable.** Pick a support email and save.
-2. **Authentication → Settings → Authorized domains → Add domain:** `cybersugarstudios.com`. (`localhost` is already there for local testing.)
+Signing in to the portal in the same browser won't sign anyone out of APX: each Firebase project keeps its own sign-in.
 
-Anyone with a Google account can sign in, but new accounts wait on a "You're almost in" screen until an admin approves them and picks their team. Pending accounts can't read anything.
+## Before you start
 
-## 3. Create the database
+- Your Google account. The one you use for APX is fine.
+- Your local copy of this repository with the latest changes pulled. (For Part 3 only: [Node.js](https://nodejs.org) 22 or later.)
+- A note to write down three values as you go: the **project ID**, the **project number**, and (for Part 2) two keys.
 
-1. **Build → Firestore Database → Create database.**
-2. Choose **Start in production mode**, then a location. `nam5 (United States)` is a good default. You can't change the location later.
+---
 
-## 4. Deploy the security rules
+## Part 1: Sign-in and database
 
-You need [Node.js 22](https://nodejs.org) on your computer.
+### Step 1. Create the portal's project
+
+1. Go to [console.firebase.google.com](https://console.firebase.google.com). Your APX project is listed there. Leave it alone.
+2. Click **Create a project** (it may say **Create a Firebase project** or **Add project**).
+3. **Project name:** `CyberSugar Team Portal`.
+4. Under the name, Firebase shows the **project ID** it will use, such as `cybersugar-team-portal`, sometimes with extra characters added. You can edit it. Check the spelling carefully: everyone sees it in the Google sign-in popup ("continue to *project-id*.firebaseapp.com"). Make sure it's clearly different from APX's ID. **Write it down: it can't be changed later.**
+5. Click through the next screens:
+   - AI assistance (Gemini): your choice. Off is fine.
+   - Google Analytics: turn it **off**. The portal doesn't use it.
+6. Click **Create project**. When it's ready, click **Continue**.
+
+**Check:** the top left now says **CyberSugar Team Portal**, and the address bar contains your new project ID.
+
+### Step 2. Register the portal as a web app
+
+1. On the project's home page (**Project Overview**), click **Add app** (or the **`</>`** web icon).
+2. **App nickname:** `Team portal`. Leave **Also set up Firebase Hosting** unchecked: GitHub Pages already hosts the site.
+3. Click **Register app**. Firebase shows code with a block like this:
+
+   ```js
+   const firebaseConfig = {
+     apiKey: "AIza…",
+     authDomain: "cybersugar-team-portal.firebaseapp.com",
+     projectId: "cybersugar-team-portal",
+     storageBucket: "cybersugar-team-portal.firebasestorage.app",
+     messagingSenderId: "1234567890",
+     appId: "1:1234567890:web:abc123…"
+   };
+   ```
+
+4. In your local copy of the repository, open `portal/js/config.js` and copy each of the six values into the matching line of `firebaseConfig`. Keep the quotes. Don't push yet.
+5. **Check:** `projectId` in `config.js` matches the ID you wrote down, and `authDomain` starts with that same ID.
+6. Click **Continue to console**.
+
+These values aren't secrets: anyone can see them in the page source. The security rules (Step 5) decide what each person can see and change. You can find them again under **⚙ (gear) → Project settings → General → Your apps**.
+
+### Step 3. Turn on Google sign-in
+
+1. In the left menu, open **Authentication**. It may sit under **Build** or **Security**, or you can type "Authentication" in the console's search box. Click **Get started** if you see it.
+2. Open the **Sign-in method** tab. Under **Add new provider**, choose **Google**.
+3. Switch on **Enable**. Then fill in two fields:
+   - **Public-facing name for project:** `CyberSugar Studios Team`
+   - **Support email for project:** your email.
+4. Click **Save**.
+5. Open the **Settings** tab, then **Authorized domains**, and click **Add domain**. Enter `cybersugarstudios.com` and click **Add**. Leave the entries that are already there (`localhost` and two ending in `firebaseapp.com` and `web.app`).
+
+This list belongs to the portal project only; APX's list doesn't change. When people sign in, Google's popup says "to continue to *your-portal-id*.firebaseapp.com". That's expected.
+
+### Step 4. Create the database
+
+1. In the left menu, open **Firestore Database** (under **Build** or **Databases & Storage**), and click **Create database**.
+2. If it asks for an **edition**, choose **Standard**. Leave **Database ID** as `(default)`.
+3. **Location:** choose **`nam5 (United States)`**. The email functions in Part 3 are set up for this location. It can't be changed later.
+4. **Rules:** choose **Start in production mode**. This locks the database until the portal's rules go in.
+5. Click **Create** and wait for the empty database screen.
+
+### Step 5. Paste in the security rules
+
+No terminal needed: this works like APX, in the Firebase console.
+
+1. **Check the top left of the console says CyberSugar Team Portal.** Pasting these rules into the APX project would break APX.
+2. Left menu: **Firestore Database**. Click the **Rules** tab.
+3. Select everything in the editor and delete it.
+4. Open `portal-backend/firestore.rules` from the repository, copy all of it, and paste it into the editor.
+5. Click **Publish**.
+
+### Step 6. Add two indexes
+
+Still in **Firestore Database**, click the **Indexes** tab, then **Composite**, then **Create index** (or **Add index**). Make this one:
+
+| Setting | Value |
+|---|---|
+| Collection ID | `users` |
+| Field 1 | `status`, **Ascending** |
+| Field 2 | `teams`, **Arrays** |
+| Query scope | **Collection** |
+
+Click **Create**. Then make the second one:
+
+| Setting | Value |
+|---|---|
+| Collection ID | `tasks` |
+| Field 1 | `projectId`, **Ascending** |
+| Field 2 | `team`, **Ascending** |
+| Query scope | **Collection** |
+
+They show **Building** for a few minutes, then **Enabled**. If Firebase says one isn't needed, skip it. If an index is ever missing, the portal shows a **Create the missing index** button that makes it in one click.
+
+### Step 7. Go live
+
+1. Commit and push `portal/js/config.js` (with the values from Step 2). GitHub Pages updates in a minute or two.
+2. Open **cybersugarstudios.com/portal/** and click **Sign in with Google**.
+3. You'll see **You're almost in**. That's expected: every new account waits for an admin, and there isn't one yet.
+
+### Step 8. Make yourself the admin
+
+1. In the Firebase console: **Firestore Database → Data** tab.
+2. Click **users** in the first column, then your document in the second column. It's the only one, and its fields show your email.
+3. Hover over the **`status`** field and click the pencil. Change `pending` to `active` (lowercase). Click **Update**.
+4. Hover over the **`isAdmin`** field and click the pencil. Change `false` to `true`. Click **Update**.
+5. Go back to the portal tab. Within a few seconds it switches to the dashboard on its own, with **Admin** in the top menu.
+6. In the portal, click **Admin**. In the **People** list, tick your team on your own row (for example, **Business Administration**).
+
+Part 1 is done.
+
+---
+
+## Part 2: Upload to Drive (optional)
+
+This turns on the **Upload to Drive** button, which opens Google's file picker right in the task's team folder. Firebase projects are also Google Cloud projects, so this part happens in the Google Cloud console.
+
+### Step 9. Open the portal project in Google Cloud
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com).
+2. Click the project picker at the top of the page and choose **CyberSugar Team Portal**. Search by its ID if you need to.
+3. **Check:** the address bar ends with `project=YOUR-PORTAL-ID`. Keep checking this at every step in Part 2.
+
+### Step 10. Turn on the Picker and Drive APIs
+
+1. Menu (☰) → **APIs & Services → Library**.
+2. Search **Google Picker API**, open it, and click **Enable**.
+3. Go back to the Library, search **Google Drive API**, and click **Enable**.
+
+### Step 11. Check the sign-in consent screen
+
+Firebase usually set this up when you turned on Google sign-in.
+
+1. Menu → **Google Auth Platform** (in some views, **APIs & Services → OAuth consent screen**).
+2. If it says it isn't configured yet, click **Get started** and fill in:
+   - **App name:** `CyberSugar Studios Team`. **Support email:** your email.
+   - **Audience:** **External**, unless you use Google Workspace and everyone on the team has an account on it (then choose **Internal**).
+   - **Contact email:** your email. Agree to the policy and click **Create**.
+3. Open **Audience**. If the publishing status is **Testing**, click **Publish app**. (Otherwise, only people listed under **Test users** can upload.) The portal only asks for the `drive.file` permission, which lets it see just the files people pick or upload with it. Google doesn't require a review for that.
+4. Open **Data Access**, click **Add or remove scopes**, and search `drive.file`. Tick `…/auth/drive.file`, then click **Update** and **Save**.
+
+### Step 12. Create the Picker key
+
+1. Menu → **APIs & Services → Credentials**.
+2. You'll see a key named **Browser key (auto created by Firebase)**. That's the `apiKey` already in `config.js`. Leave it alone.
+3. Click **Create credentials → API key**. Then edit the new key's settings (**Edit API key**, or the key's name):
+   - **Name:** `Portal Picker key`.
+   - **Application restrictions:** **Websites**. Add `https://cybersugarstudios.com/*`.
+   - **API restrictions:** **Restrict key**, then choose **Google Picker API**.
+   - Click **Save**.
+4. Copy the key (it starts with `AIza`).
+
+### Step 13. Allow the website on the sign-in client
+
+1. On the same **Credentials** page, under **OAuth 2.0 Client IDs**, open **Web client (auto created by Google Service)**.
+2. Under **Authorized JavaScript origins**, click **Add URI** and enter `https://cybersugarstudios.com`, with no slash at the end.
+3. Click **Save**, then copy the **Client ID** (it ends in `.apps.googleusercontent.com`).
+
+### Step 14. Add the keys to the portal
+
+1. In the Firebase console (portal project), open **⚙ → Project settings → General** and copy the **Project number**.
+2. In `portal/js/config.js`, fill in `googleDrive`:
+
+   ```js
+   export const googleDrive = {
+     apiKey: 'AIza…',                          // the Picker key from Step 12
+     clientId: '…apps.googleusercontent.com',  // from Step 13
+     appId: '1234567890',                      // the project number
+   };
+   ```
+
+3. Commit and push.
+
+### Step 15. Set up the Drive folders
+
+1. In Google Drive, make a folder for each project, with a subfolder for each team that works on it.
+2. Share the project folder with the team as **Editor**, so people can upload.
+3. In the portal, open **Projects → (the project) → Edit**. Paste the project folder link and each team's subfolder link, then **Save project**.
+
+**Test it:** open an Artist task and click **Upload to Drive**. Google asks once to let the portal "see, edit, create, and delete only the specific Google Drive files you use with this app". Then the picker opens on the Artist folder.
+
+---
+
+## Part 3: Email notifications (optional)
+
+Each person can switch each of these emails off in the portal's Settings:
+- right away, when someone assigns them a task or a checklist item
+- Monday mornings at 8:00 Pacific, a list of their open assigned work
+- Monday mornings, open tasks on their teams that nobody has taken
+
+### Step 16. Move the portal project to the Blaze plan
+
+Cloud Functions, which send the email, need the **Blaze (pay as you go)** plan. A team this size should stay inside the monthly free allowance.
+
+1. In the Firebase console (portal project), click the plan name (**Spark**) at the bottom of the left menu, then **Upgrade**.
+2. Choose **Blaze**, then choose a **Cloud Billing account**. You can use the same one APX uses: that only adds this project to the account. APX's plan doesn't change.
+3. When it offers a **budget alert**, set a small one, such as $5. Alerts email you; they don't stop anything.
+
+If APX shares the billing account and has a budget that covers all projects, the portal's costs will count toward that budget too.
+
+### Step 17. Get a password for the sending mailbox
+
+Email goes out through a Gmail or Google Workspace mailbox, such as info@cybersugarstudios.com if it's on Google:
+
+1. Sign in to that mailbox's Google account and turn on **2-Step Verification**.
+2. Go to [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) and create an app password named `Team portal`.
+3. Copy the 16-character password. It's only shown once.
+
+If that page says app passwords aren't available, a Workspace admin needs to allow them, or the account needs 2-Step Verification first.
+
+### Step 18. Save the mailbox login as secrets
+
+This is the only part that needs a terminal (Terminal on a Mac, PowerShell on Windows). Open it in your local copy of the repository and run these one at a time:
 
 ```bash
 cd portal-backend
@@ -40,120 +247,101 @@ npm install
 ```
 
 ```bash
+cd functions && npm install && cd ..
+```
+
+```bash
 npx firebase login
 ```
 
+A browser window opens. Sign in with the Google account that owns the portal project. If it says you're already logged in, that's fine: the next commands always pick the portal project, never APX.
+
 ```bash
-npx firebase use --add
+npm run secret:set -- MAIL_USER
 ```
 
-Pick the project you just made and give it the alias `default`. This writes `.firebaserc`; commit it so the next person can skip this step.
+It shows the project it will use and asks for the ID:
 
-```bash
-npm run deploy:rules
 ```
+  Command:  firebase functions:secrets:set MAIL_USER
+  Project:  CyberSugar Team Portal  ·  ID cybersugar-team-portal  ·  number 1234567890
+  This is the project in portal/js/config.js. Nothing else will be touched.
 
-This deploys the rules and the two database indexes the portal's queries need. Indexes take a few minutes to build. Until they finish, non-admins may see a loading error.
-
-## 5. Publish and sign in
-
-Commit and push `portal/js/config.js`, wait for GitHub Pages to update, then open **cybersugarstudios.com/portal/** and sign in with Google. You'll land on "You're almost in".
-
-## 6. Make yourself the first admin
-
-In the Firebase console, open **Firestore Database → users** and click your document (it has your email). Edit three fields:
-
-| Field | Type | Value |
-|---|---|---|
-| `status` | string | `active` |
-| `isAdmin` | boolean | `true` |
-| `teams` | array | add a string: `Business Administration` (or your team) |
-
-The portal updates on its own. From then on, approve everyone else from **Admin → People**, and create projects from **Projects → New project**.
-
-Team names must match exactly: Artist, Voice Actor, Musician, Audio, Writer, Programmer, or Business Administration.
-
-## 7. Google Drive uploads (optional)
-
-Without this, people can still attach Drive links by hand. With it, "Upload to Drive" opens Google's file picker inside the right team folder.
-
-1. Open [console.cloud.google.com](https://console.cloud.google.com) and select the same project (Firebase projects are Google Cloud projects).
-2. **APIs & Services → Library:** enable the **Google Picker API** and the **Google Drive API**.
-3. **Google Auth Platform → Branding:** set the app name ("CyberSugar Studios Team") and a support email. Under **Audience**, choose **Internal** if everyone uses your Google Workspace. Otherwise choose **External**, then either publish the app or add each teammate as a test user. The portal asks only for the `drive.file` scope, which lets it see just the files people pick or upload with it.
-4. **APIs & Services → Credentials → Create credentials → API key.** Restrict it:
-   - Application restrictions: **Websites**, add `https://cybersugarstudios.com/*`.
-   - API restrictions: **Google Picker API**.
-5. On the same page, open the OAuth client named **Web client (auto created by Google Service)** and add `https://cybersugarstudios.com` under **Authorized JavaScript origins**.
-6. Fill in `googleDrive` in `portal/js/config.js`:
-   - `apiKey`: the key from step 4.
-   - `clientId`: the client ID from step 5.
-   - `appId`: the **project number** from Firebase **Project settings → General**.
-
-For each project, make one Drive folder with a subfolder per team, share it with the team (Editor access), and paste the links into the project's settings in the portal. Uploads go to the task's team subfolder, or to the project folder if that team has none.
-
-## 8. Email notifications (optional)
-
-The functions send three kinds of email, and each person can turn each one off in Settings:
-
-- right away, when someone is assigned a task or a checklist item
-- Monday mornings at 8:00 Pacific, a list of their open assigned work
-- Monday mornings, open tasks on their teams that nobody has taken
-
-Cloud Functions need the **Blaze (pay as you go)** plan. A studio this size should stay inside the free monthly allowance, but set a budget alert anyway: **Usage and billing → Details & settings → Create budget**.
-
-The email goes out through a Gmail (or Google Workspace) account over SMTP:
-
-1. On the sending account, turn on 2-Step Verification, then create an **App password** at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
-2. Install the function dependencies and save the account's credentials as secrets. Each `secrets:set` command prompts for its value.
-
-```bash
-cd portal-backend/functions && npm install && cd ..
+Type the project ID to continue:
 ```
 
 ```bash
-npx firebase functions:secrets:set MAIL_USER
+npm run secret:set -- MAIL_USER
 ```
+
+Check the name is the portal, not APX, and type the ID. If it asks to turn on the Secret Manager API, say yes. Then paste the full mailbox address.
 
 ```bash
-npx firebase functions:secrets:set MAIL_PASS
+npm run secret:set -- MAIL_PASS
 ```
 
-`MAIL_USER` is the full email address. `MAIL_PASS` is the app password, not the account password.
+After the project check, paste the app password, not the account's normal password.
 
-3. Deploy:
+Secrets are stored in the portal project's Secret Manager. They never go in a file.
+
+### Step 19. Deploy the email functions
 
 ```bash
 npm run deploy:functions
 ```
 
-The "From" address defaults to `CyberSugar Studios <info@cybersugarstudios.com>`. Gmail only sends as that address if it's the sending account or one of its **Send mail as** aliases. To use a different address, create `portal-backend/functions/.env` with a line such as `MAIL_FROM=CyberSugar Studios <you@example.com>`, then deploy again. Other settings you can change the same way: `SMTP_HOST`, `SMTP_PORT`, and `PORTAL_URL`.
+Type the ID when asked. The first deploy turns on several Google Cloud services in the portal project and takes a few minutes. Two things that may come up:
 
-Never put passwords or keys in files in this repository. Use `functions:secrets:set`.
+- **"How many days do you want to keep container images…":** accept the suggested number.
+- **An error about Eventarc or permissions "propagating":** wait about five minutes, then run the same command again. This is normal on a project's first deploy.
+
+**Test it:** in the portal, assign a task to someone else. They should get an email within a minute. You don't get one for assigning yourself. If nothing arrives, check **Functions → Logs** in the Firebase console.
+
+The emails come from `CyberSugar Studios <info@cybersugarstudios.com>`. Gmail only sends as that address if it's the mailbox itself or one of its **Send mail as** aliases. To use a different From address, create `portal-backend/functions/.env` with a line like `MAIL_FROM=CyberSugar Studios <you@example.com>`, then deploy again. You can change `SMTP_HOST`, `SMTP_PORT`, and `PORTAL_URL` the same way.
+
+---
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| "This domain isn't authorized" when signing in | Step 3, item 5: add `cybersugarstudios.com` to Authorized domains. |
+| A loading error that mentions an index | The indexes are still building (Firestore → Indexes). Wait a few minutes. |
+| "Missing or insufficient permissions" for everyone | The rules aren't installed in this project. Run Step 5 again. |
+| Someone is stuck on "You're almost in" | An admin hasn't approved them yet (Admin → People), or for the first admin, `status` isn't exactly `active` (Step 8). |
+| **Upload to Drive** is greyed out | The hint under it says why: either `googleDrive` in `config.js` is blank (or not pushed yet), or the project has no Drive folder link (Step 15). |
+| Picker says the developer key is invalid | Step 12: the key must allow **Google Picker API** and `https://cybersugarstudios.com/*`. |
+| Picker or sign-in mentions "origin" | Step 13: add `https://cybersugarstudios.com` to Authorized JavaScript origins. |
+| Deploy says your login can't see the project | Typo in `projectId`, or `npx firebase login` with the right account. |
+
+**Checking APX afterwards:** open the APX project in the Firebase console. Under **Firestore → Rules**, the published date hasn't changed; **Authentication → Users** and **Functions** look as before.
 
 ## Testing and local preview
 
-The security rules tests need Java 21 for the Firestore emulator:
+These need no Firebase account. They use a local test project (`demo-cybersugar-portal`) that never touches your real projects.
 
 ```bash
 cd portal-backend && npm test
 ```
 
+That runs the security rules tests. It needs Java 21 for the local database.
+
 ```bash
-cd portal-backend && npm run test:functions
+cd portal-backend && npm run test:functions && npm run test:scripts
 ```
 
-To preview the portal, serve the repository root with any static server and open `/portal/?demo`:
+To preview the portal, run this from the repository root, then open `http://localhost:8765/portal/?demo`:
 
 ```bash
 python3 -m http.server 8765
 ```
 
-To try it against local Firebase emulators instead of the demo data, run `npm run emulators` in `portal-backend` and open `http://localhost:8765/portal/?emulator`.
+To try it against local emulators instead of demo data, run `npm run emulators` in `portal-backend` and open `http://localhost:8765/portal/?emulator`.
 
 `portal/vendor/` holds the Firebase SDK and Preact bundles. To update them, change the versions in `portal-backend/package.json`, then run `npm install` and `npm run build:vendor`.
 
 ## Good to know
 
-- **Who sees what:** members see tasks only for their own teams, and only on projects they've joined. They see teammates on their teams, and every project in the Projects list, so they can join one. Admins see everything and can "view as" any role from the header.
-- **Removing someone:** turning off a person's access keeps their name on past work. Removing them deletes their portal account. Neither deletes their Google account or Drive files.
-- **Public files:** GitHub Pages publishes this whole repository, `portal-backend/` included. Nothing in it is secret, and the portal page asks search engines not to index it.
+- **Who sees what:** members see tasks only for their own teams, on projects they've joined. They see teammates on their teams, and every project in the Projects list, so they can join one. Admins see everything and can "view as" any role from the header.
+- **Removing someone:** turning off a person's access keeps their name on past work. Removing them deletes their portal account and takes them off every project. Neither touches their Google account or Drive files.
+- **Public files:** GitHub Pages publishes this whole repository, `portal-backend/` included. Nothing in it is secret. Passwords live in Secret Manager (Step 18), and the portal page asks search engines not to index it.

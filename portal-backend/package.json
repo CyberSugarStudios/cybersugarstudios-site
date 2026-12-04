@@ -6,9 +6,11 @@
   "scripts": {
     "test": "firebase emulators:exec --only firestore --project demo-cybersugar-portal \"node --test test/*.test.mjs\"",
     "test:functions": "node --test functions/test/*.test.mjs",
+    "test:scripts": "node --test scripts/test/*.test.mjs",
     "build:vendor": "esbuild vendor-entry.js --bundle --format=esm --minify --target=es2020 --outfile=../portal/vendor/firebase.js && cp node_modules/htm/preact/standalone.module.js ../portal/vendor/preact-htm.js",
-    "deploy:rules": "firebase deploy --only firestore",
-    "deploy:functions": "firebase deploy --only functions",
+    "deploy:rules": "node scripts/portal-firebase.mjs deploy --only firestore",
+    "deploy:functions": "node scripts/portal-firebase.mjs deploy --only functions",
+    "secret:set": "node scripts/portal-firebase.mjs functions:secrets:set",
     "emulators": "firebase emulators:start --only auth,firestore --project demo-cybersugar-portal"
   },
   "devDependencies": {

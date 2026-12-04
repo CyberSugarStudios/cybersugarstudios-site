@@ -68,9 +68,15 @@ export function Disabled({ s }) {
 }
 
 export function Problem({ s }) {
+  // A missing database index comes with a Firebase console link that creates it in one click.
+  const msg = s.authError || 'The portal couldn’t load.';
+  const indexLink = msg.match(/https:\/\/console\.firebase\.google\.com\/[^\s"')]+/)?.[0];
   return html`<${Gate}>
     <h1>Something went wrong</h1>
-    <p>${s.authError || 'The portal couldn’t load.'}</p>
+    ${indexLink
+      ? html`<p>The database needs an index for this. An admin can create it in one click, then reload in a few minutes.</p>
+        <p><a class="btn secondary" href=${indexLink} target="_blank" rel="noopener">Create the missing index</a></p>`
+      : html`<p>${msg}</p>`}
     <button class="btn primary" onClick=${() => location.reload()}>Try again</button>
     <p class="fine"><a href="#" onClick=${(e) => { e.preventDefault(); api().signOut(); }}>Sign out</a></p>
   </${Gate}>`;
