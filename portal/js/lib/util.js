@@ -45,4 +45,7 @@ export function storageSet(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: fine */ }
 }
 
+/** "A", "A and B", or "A, B, and C". */
+export const andList = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')}, and ${xs[xs.length - 1]}`);
+
 export const sum = (xs) => xs.reduce((a, b) => a + b, 0);

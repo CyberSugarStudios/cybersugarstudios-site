@@ -5,7 +5,7 @@ import { DEFAULT_CONFIG, DEFAULT_SETTINGS } from '../lib/constants.js';
 import { today, addDays } from '../lib/dates.js';
 import { rid, storageGet, storageSet } from '../lib/util.js';
 
-const KEY = 'csPortalDemo:v1';
+const KEY = 'csPortalDemo:v2';
 const SESSION = 'csPortalDemo:who';
 
 export const DEMO_PEOPLE = [
@@ -40,6 +40,11 @@ function seed() {
     interim: {
       id: 'interim', name: 'Interim', status: 'active',
       description: 'Post-jam update for our GitHub Game Off 2026 entry: polish, bug fixes, and a downloadable build with saves. A narrative puzzle adventure about identity, memory, grief, and the passage of time.',
+      audience: 'Players who love short, story-driven puzzle games, and the GitHub Game Off community.',
+      genre: 'Narrative puzzle adventure', platform: 'Web (itch.io), then Windows and Mac', budget: '$0 (jam project), $250 for the v1.1 store assets',
+      links: [{ id: 'l1', title: 'Play on itch.io', url: 'https://cybersugarstudios.itch.io/interim' }, { id: 'l2', title: 'Game Off 2026 entry', url: 'https://itch.io/jam/game-off-2026' }],
+      tags: ['Video game'], lead: 'd-ivy', order: 0,
+      roles: { 'd-theo': ['Artist', 'Audio'] },
       startDate: d(-21), endDate: d(38),
       milestones: [{ id: 'm1', name: 'Jam ratings close', date: d(4) }, { id: 'm2', name: 'Polish build', date: d(18) }, { id: 'm3', name: 'v1.1 release', date: d(36) }],
       driveFolderUrl: 'https://drive.google.com/drive/folders/demo-interim-folder',
@@ -50,6 +55,11 @@ function seed() {
     apx: {
       id: 'apx', name: 'APX Starter Set', status: 'active',
       description: 'A printable starter adventure, pre-generated characters, and a quick-start rules booklet for the APX tabletop engine.',
+      audience: 'Tabletop groups new to APX, and game masters looking for a one-night sci-fi adventure.',
+      genre: 'Sci-fi tabletop RPG', platform: 'Print-and-play PDF, and playapx.com', budget: '$1,200 for printing samples',
+      links: [{ id: 'l1', title: 'APX website', url: 'https://playapx.com' }],
+      tags: ['Tabletop game'], lead: 'd-jules', order: 1,
+      roles: { 'd-ivy': ['Artist', 'Writer'] },
       startDate: d(-12), endDate: d(70),
       milestones: [{ id: 'm1', name: 'Playtest kit', date: d(20) }, { id: 'm2', name: 'Print-ready PDF', date: d(64) }],
       driveFolderUrl: 'https://drive.google.com/drive/folders/demo-apx-folder',
@@ -60,6 +70,7 @@ function seed() {
     solaisdc: {
       id: 'solaisdc', name: "Solais Director's Cut", status: 'planning',
       description: 'Expanded edition of Solais with a new chapter, remastered audio, and controller support.',
+      genre: 'Atmospheric platformer', platform: 'Steam (Windows), web', tags: ['Video game'], lead: 'd-lena', order: 2, links: [],
       startDate: d(20), endDate: d(140),
       milestones: [{ id: 'm1', name: 'Kickoff', date: d(20) }, { id: 'm2', name: 'Vertical slice', date: d(75) }],
       driveFolderUrl: '', teamFolders: {}, files: [{ id: 'f1', name: 'Pitch deck', url: 'https://docs.google.com/presentation/d/demo-pitch' }],
@@ -68,6 +79,7 @@ function seed() {
     solais: {
       id: 'solais', name: 'Solais', status: 'complete',
       description: 'Our GitHub Game Off 2025 entry: 11th overall out of 699 ranked games.',
+      tags: ['Video game'], links: [{ id: 'l1', title: 'Play on itch.io', url: 'https://cybersugarstudios.itch.io/solais' }],
       startDate: d(-400), endDate: d(-360), milestones: [], driveFolderUrl: '', teamFolders: {}, files: [],
       members: everyone, createdBy: 'd-morgan', createdAt: ago(400),
     },
@@ -97,6 +109,7 @@ function seed() {
   add({ projectId: 'interim', team: 'Artist', title: 'Hallway lighting variants for the shift effect', status: 'todo', priority: 'high', startDate: d(4), dueDate: d(16), assigneeIds: [] });
   // Interim: audio, music, voice
   add({ projectId: 'interim', team: 'Audio', title: 'Footstep foley for carpet and wood', status: 'doing', priority: 'normal', startDate: d(-4), dueDate: d(5), assigneeIds: ['d-kai'], subtasks: [sub('Record carpet', 'd-kai', true), sub('Record wood floor', 'd-kai'), sub('Edit and export', 'd-kai')], timeLogs: [log('d-kai', 90, 2)] });
+  add({ projectId: 'interim', team: 'Audio', title: 'Moth wing flutter sounds', status: 'todo', priority: 'low', startDate: d(3), dueDate: d(13), assigneeIds: ['d-theo'], requiresFile: false });
   add({ projectId: 'interim', team: 'Audio', title: 'Mix pass on the attic scene', status: 'todo', priority: 'normal', startDate: d(8), dueDate: d(20), assigneeIds: [] });
   add({ projectId: 'interim', team: 'Musician', title: 'Extended loop for the menu theme', status: 'todo', priority: 'normal', startDate: d(1), dueDate: d(14), assigneeIds: ['d-lena'] });
   add({ projectId: 'interim', team: 'Musician', title: 'Confirm licensing notes for featured songs', status: 'done', priority: 'high', startDate: d(-15), dueDate: d(-8), assigneeIds: ['d-lena'], completedAt: ago(9), completedBy: 'd-lena', timeLogs: [log('d-lena', 45, 9)] });
@@ -110,6 +123,7 @@ function seed() {
   // APX Starter Set
   add({ projectId: 'apx', team: 'Writer', title: 'Starter adventure: first draft', status: 'doing', priority: 'high', startDate: d(-10), dueDate: d(9), assigneeIds: ['d-jules'], subtasks: [sub('Outline', 'd-jules', true), sub('Act 1', 'd-jules', true), sub('Act 2', 'd-jules'), sub('Act 3', 'd-jules')], timeLogs: [log('d-jules', 180, 8), log('d-jules', 240, 3)], requiresFile: false });
   add({ projectId: 'apx', team: 'Writer', title: 'Pre-generated character backstories', status: 'todo', priority: 'normal', startDate: d(6), dueDate: d(22), assigneeIds: [], requiresFile: false });
+  add({ projectId: 'apx', team: 'Writer', title: 'Flavor text for the pre-gen character cards', status: 'todo', priority: 'normal', startDate: d(8), dueDate: d(24), assigneeIds: ['d-ivy'], requiresFile: false });
   add({ projectId: 'apx', team: 'Writer', title: 'Quick-start rules booklet copy edit', status: 'todo', priority: 'low', startDate: d(30), dueDate: d(45), assigneeIds: [], requiresFile: false });
   add({ projectId: 'apx', team: 'Artist', title: 'Character portraits (4 pre-gens)', status: 'todo', priority: 'normal', startDate: d(10), dueDate: d(30), assigneeIds: ['d-ivy'], subtasks: [sub('Navigator', 'd-ivy'), sub('Engineer', 'd-ivy'), sub('Medic', 'd-rosa'), sub('Scout', 'd-rosa')] });
   add({ projectId: 'apx', team: 'Artist', title: 'Battle map: derelict station', status: 'todo', priority: 'normal', startDate: d(15), dueDate: d(40), assigneeIds: [] });
@@ -132,6 +146,7 @@ function seed() {
       createdAt: ago(daysAgo + 8),
     });
   }
+  for (const u of Object.values(users)) u.projectIds = Object.values(projects).filter((p) => p.members.includes(u.uid)).map((p) => p.id);
   return { users, projects, tasks, config: { ...DEFAULT_CONFIG } };
 }
 
@@ -173,6 +188,9 @@ export function createDemoBackend(store) {
     },
     async joinProject(id) { const p = db.projects[id]; if (!p.members.includes(who)) p.members = [...p.members, who]; commit(); },
     async leaveProject(id) { const p = db.projects[id]; p.members = p.members.filter((u) => u !== who); commit(); },
+    async reorderProjects(ids) { ids.forEach((id, i) => { if (db.projects[id]) db.projects[id] = { ...db.projects[id], order: i }; }); commit(); },
+    async syncProjectIds(changes) { for (const c of changes) if (db.users[c.uid]) db.users[c.uid] = { ...db.users[c.uid], projectIds: c.projectIds }; commit(); },
+    async useGooglePhoto() { db.users[who] = { ...db.users[who], photoURL: null, photoCustom: false }; commit(); },
 
     async updateMe(patch) { db.users[who] = { ...db.users[who], ...patch }; commit(); },
     async adminUpdateUser(id, patch) { db.users[id] = { ...db.users[id], ...patch }; commit(); },

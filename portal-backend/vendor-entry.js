@@ -4,6 +4,7 @@ export { initializeApp } from 'firebase/app';
 export {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut,
   onAuthStateChanged, connectAuthEmulator, signInWithCredential, browserLocalPersistence, setPersistence,
+  reauthenticateWithPopup,
 } from 'firebase/auth';
 export {
   initializeFirestore, getFirestore, connectFirestoreEmulator, doc, collection, query, where,

@@ -32,10 +32,14 @@ export function newAssignments(before, after, actorId = null) {
   return [...out.values()];
 }
 
-/** Is this task on one of the person's teams, on a project they're a member of? */
+/**
+ * Is this task for one of the person's roles, on a project they're a member of? Their roles on a project
+ * are what an admin set for them there, or else their usual roles (the same rule as the portal).
+ */
 export function onTheirTeam(user, task, projectsById) {
   const p = projectsById.get(task.projectId);
-  return !!p && (user.teams ?? []).includes(task.team) && (p.members ?? []).includes(user.uid);
+  if (!p || !(p.members ?? []).includes(user.uid)) return false;
+  return (p.roles?.[user.uid] ?? user.teams ?? []).includes(task.team);
 }
 
 const byDue = (a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.title.localeCompare(b.title);
@@ -68,7 +72,8 @@ export function buildWeeklyDigest({ user, tasks, projectsById, today, portalUrl 
   const first = (user.name || '').split(' ')[0] || 'there';
   const sections = [];
   if (assigned.length) sections.push({ title: `Your open work (${assigned.length})`, items: assigned });
-  if (unassigned.length) sections.push({ title: `Unassigned on your team${(user.teams ?? []).length > 1 ? 's' : ''} (${unassigned.length})`, items: unassigned });
+  const roleCount = new Set(unassigned.map((t) => t.team)).size;
+  if (unassigned.length) sections.push({ title: `Unassigned on your team${roleCount > 1 ? 's' : ''} (${unassigned.length})`, items: unassigned });
 
   const lineFor = (t) => {
     const p = projectsById.get(t.projectId);

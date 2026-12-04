@@ -19,9 +19,10 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
   const subs = new Map();          // name → unsubscribe
   let projectTasks = {};           // projectId → { taskId → task }
   let keys = { users: null, tasks: null };
-  // Project membership as the server has confirmed it. Joining a project shows up locally before the
-  // server commits it, and a task query opened in that gap would be refused.
-  let serverMembers = {};
+  // Project membership and roles as the server has confirmed them. Joining a project shows up locally
+  // before the server commits it, and a task query opened in that gap would be refused.
+  let serverProjects = {};         // projectId → { members, roles }
+  let userParts = {};              // query name → { uid → user }, merged into one list of people
   let retries = 0;
   let retryTimer = null;
 
@@ -47,7 +48,8 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
     stopWhere((k) => k !== 'me');
     clearTimeout(retryTimer);
     projectTasks = {};
-    serverMembers = {};
+    serverProjects = {};
+    userParts = {};
     keys = { users: null, tasks: null };
     if (getState().allPeople) setState({ allPeople: false });
   }
@@ -64,25 +66,35 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
     if (!subs.has('projects')) {
       subs.set('projects', fb.onSnapshot(fb.collection(db, 'projects'), { includeMetadataChanges: true }, (snap) => {
         const next = {};
-        for (const d of snap.docs) next[d.id] = d.metadata.hasPendingWrites ? serverMembers[d.id] ?? [] : d.data().members ?? [];
-        serverMembers = next;
+        for (const d of snap.docs) {
+          const x = d.data();
+          next[d.id] = d.metadata.hasPendingWrites ? serverProjects[d.id] ?? { members: [], roles: {} } : { members: x.members ?? [], roles: x.roles ?? {} };
+        }
+        serverProjects = next;
         setState({ projects: docs(snap) });
         syncTasks();
       }, fail('projects')));
     }
 
+    // People: admins see everyone. Members see active people who share one of their usual roles, and
+    // everyone on the projects they're on (two queries, merged).
     const teams = [...(me.teams ?? [])].sort();
-    const usersKey = me.isAdmin ? 'all' : teams.join('|');
+    const mine = [...new Set(me.projectIds ?? [])].sort().slice(0, 30);
+    const usersKey = me.isAdmin ? 'all' : `${teams.join('|')}::${mine.join('|')}`;
     if (usersKey !== keys.users) {
       keys.users = usersKey;
-      stop('users');
+      stopWhere((k) => k.startsWith('users'));
+      userParts = {};
+      const publishUsers = () => setState({ users: { ...Object.assign({}, ...Object.values(userParts)), [me.uid]: getState().me } });
+      const part = (name, q) => subs.set(name, fb.onSnapshot(q, (snap) => {
+        healthy(); userParts[name] = withUid(docs(snap)); publishUsers();
+      }, softFail('people', resetUsers)));
       if (me.isAdmin) {
         subs.set('users', fb.onSnapshot(fb.collection(db, 'users'), (snap) => { healthy(); setState({ users: withUid(docs(snap)), allPeople: true }); }, softFail('people', resetUsers)));
-      } else if (teams.length) {
-        const q = fb.query(fb.collection(db, 'users'), fb.where('status', '==', 'active'), fb.where('teams', 'array-contains-any', teams));
-        subs.set('users', fb.onSnapshot(q, (snap) => { healthy(); setState({ users: withUid(docs(snap)) }); }, softFail('people', resetUsers)));
       } else {
-        setState({ users: { [me.uid]: me } });
+        if (teams.length) part('users:teams', fb.query(fb.collection(db, 'users'), fb.where('status', '==', 'active'), fb.where('teams', 'array-contains-any', teams)));
+        if (mine.length) part('users:projects', fb.query(fb.collection(db, 'users'), fb.where('projectIds', 'array-contains-any', mine)));
+        publishUsers();
       }
     }
     syncTasks();
@@ -92,9 +104,10 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
     const s = getState();
     const me = s.me;
     if (!me || me.status !== 'active') return;
-    const teams = [...(me.teams ?? [])].sort();
-    const joined = Object.keys(serverMembers).filter((pid) => serverMembers[pid].includes(me.uid)).sort();
-    const key = me.isAdmin ? 'all' : `${teams.join('|')}::${joined.join('|')}`;
+    // Each project's tasks for this person's roles on it (set by an admin, or else their usual roles).
+    const rolesHere = (pid) => [...(serverProjects[pid].roles?.[me.uid] ?? me.teams ?? [])].sort().slice(0, 30);
+    const joined = Object.keys(serverProjects).filter((pid) => serverProjects[pid].members.includes(me.uid) && rolesHere(pid).length).sort();
+    const key = me.isAdmin ? 'all' : joined.map((pid) => `${pid}:${rolesHere(pid).join(',')}`).join('|');
     if (key === keys.tasks) return;
     keys.tasks = key;
     stopWhere((k) => k.startsWith('tasks:'));
@@ -105,10 +118,10 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
       subs.set('tasks:all', fb.onSnapshot(fb.collection(db, 'tasks'), (snap) => { healthy(); projectTasks = { all: docs(snap) }; publish(); }, softFail('tasks', resetTasks)));
       return;
     }
-    if (!teams.length || !joined.length) { publish(); return; }
+    if (!joined.length) { publish(); return; }
     let pending = new Set(joined);
     for (const pid of joined) {
-      const q = fb.query(fb.collection(db, 'tasks'), fb.where('projectId', '==', pid), fb.where('team', 'in', teams));
+      const q = fb.query(fb.collection(db, 'tasks'), fb.where('projectId', '==', pid), fb.where('team', 'in', rolesHere(pid)));
       subs.set(`tasks:${pid}`, fb.onSnapshot(q, (snap) => {
         healthy();
         projectTasks[pid] = docs(snap);
@@ -118,8 +131,11 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
     }
   }
 
-  function resetUsers() { keys.users = null; stop('users'); setState({ allPeople: false }); }
+  function resetUsers() { keys.users = null; stopWhere((k) => k.startsWith('users')); userParts = {}; setState({ allPeople: false }); }
   function resetTasks() { keys.tasks = null; stopWhere((k) => k.startsWith('tasks:')); projectTasks = {}; }
+
+  // Google hands Firebase the current profile photo each time someone signs in with Google.
+  const googlePhoto = (user) => user?.providerData?.find((x) => x.providerId === 'google.com')?.photoURL || user?.photoURL || null;
 
   const withUid = (users) => Object.fromEntries(Object.entries(users).map(([id, u]) => [id, { ...u, uid: id }]));
 
@@ -138,7 +154,8 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
           try {
             await fb.setDoc(ref, {
               uid: user.uid, name: user.displayName || user.email, email: user.email, photoURL: user.photoURL || null,
-              status: 'pending', teams: [], isAdmin: false, settings: structuredClone(DEFAULT_SETTINGS), plan: {},
+              status: 'pending', teams: [], isAdmin: false, settings: { ...structuredClone(DEFAULT_SETTINGS), themeAsked: false }, plan: {},
+              projectIds: [],
               createdAt: Date.now(),
             });
           } catch (err) { fail('your account')(err); }
@@ -148,10 +165,9 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
         const auth = me.status === 'active' ? 'active' : me.status === 'disabled' ? 'disabled' : 'pending';
         setState((s) => ({ me, auth, users: { ...s.users, [me.uid]: me } }));
         syncData();
-        // Keep the Google name and photo current.
-        const fresh = {};
-        if (user.photoURL && user.photoURL !== me.photoURL) fresh.photoURL = user.photoURL;
-        if (Object.keys(fresh).length) fb.updateDoc(ref, fresh).catch(() => {});
+        // Keep the Google photo current, unless they picked their own picture in Settings.
+        const google = googlePhoto(user);
+        if (!me.photoCustom && google && google !== me.photoURL) fb.updateDoc(ref, { photoURL: google }).catch(() => {});
       }, fail('your account')));
     });
   }
@@ -193,8 +209,45 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
       }
       await fb.deleteDoc(fb.doc(db, 'projects', id));
     },
-    joinProject: (id) => fb.updateDoc(fb.doc(db, 'projects', id), { members: fb.arrayUnion(uid()) }),
-    leaveProject: (id) => fb.updateDoc(fb.doc(db, 'projects', id), { members: fb.arrayRemove(uid()) }),
+    // Joining or leaving also updates the person's own list of projects, which decides who they can see.
+    async joinProject(id) {
+      const batch = fb.writeBatch(db);
+      batch.update(fb.doc(db, 'projects', id), { members: fb.arrayUnion(uid()) });
+      batch.update(fb.doc(db, 'users', uid()), { projectIds: fb.arrayUnion(id) });
+      await batch.commit();
+    },
+    async leaveProject(id) {
+      const batch = fb.writeBatch(db);
+      batch.update(fb.doc(db, 'projects', id), { members: fb.arrayRemove(uid()) });
+      batch.update(fb.doc(db, 'users', uid()), { projectIds: fb.arrayRemove(id) });
+      await batch.commit();
+    },
+    async reorderProjects(ids) {
+      for (let i = 0; i < ids.length; i += 400) {
+        const batch = fb.writeBatch(db);
+        ids.slice(i, i + 400).forEach((pid, j) => batch.update(fb.doc(db, 'projects', pid), { order: i + j }));
+        await batch.commit();
+      }
+    },
+    /** Admins: bring each person's list of projects in line with the projects' members. */
+    async syncProjectIds(changes) {
+      for (let i = 0; i < changes.length; i += 400) {
+        const batch = fb.writeBatch(db);
+        changes.slice(i, i + 400).forEach(({ uid: id, projectIds }) => batch.update(fb.doc(db, 'users', id), { projectIds }));
+        await batch.commit();
+      }
+    },
+    /** Switches back to the Google profile photo, asking Google for the current one. */
+    async useGooglePhoto() {
+      const provider = new fb.GoogleAuthProvider();
+      provider.setCustomParameters({ login_hint: auth.currentUser?.email ?? '' });
+      let photo = googlePhoto(auth.currentUser);
+      if (!emulator) {
+        const r = await fb.reauthenticateWithPopup(auth.currentUser, provider);
+        photo = googlePhoto(r.user) ?? photo;
+      }
+      await fb.updateDoc(fb.doc(db, 'users', uid()), { photoURL: photo, photoCustom: false });
+    },
 
     updateMe: (patch) => fb.updateDoc(fb.doc(db, 'users', uid()), patch),
     adminUpdateUser: (id, patch) => fb.updateDoc(fb.doc(db, 'users', id), patch),

@@ -1,25 +1,27 @@
-// Admin: approve new people, set teams and admin access, turn access off, and set which teams' tasks
-// require a Drive file before they can close. (Projects are managed on the Projects page; "view as" is
-// in the header.)
+// Admin: approve new people, set their usual roles (teams) and admin access, turn access off, set which
+// teams' tasks require a Drive file before they can close, and manage project tags. (Projects, and each
+// person's roles on one project, are managed on the Projects page; "view as" is in the header.)
 import { html, useState } from '../../vendor/preact-htm.js';
 import { api } from '../store.js';
 import { TEAMS, TEAM_IDS } from '../lib/constants.js';
 import { fmtAgo } from '../lib/dates.js';
 import { cx } from '../lib/util.js';
+import { projectTags } from './projects.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Empty, Switch } from '../ui/components.js';
 import { toast, toastError, confirmDialog } from '../ui/overlays.js';
 
 export function AdminView({ s, v, route }) {
-  const tab = route.parts[1] === 'rules' ? 'rules' : 'people';
+  const tab = ['rules', 'tags'].includes(route.parts[1]) ? route.parts[1] : 'people';
   const pending = Object.values(s.users).filter((u) => u.status === 'pending').sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
   return html`<div class="page">
-    <div class="page-head"><div><h1>Admin</h1><p>People, access, and task rules. Projects are edited on the <a href="#/projects">Projects</a> page.</p></div></div>
+    <div class="page-head"><div><h1>Admin</h1><p>People, access, task rules, and project tags. Projects are edited on the <a href="#/projects">Projects</a> page.</p></div></div>
     <nav class="tabs" aria-label="Admin sections">
       <a href="#/admin" class=${tab === 'people' ? 'on' : ''}><${Icon} name="users" size=${16} />People${pending.length > 0 && html` <span class="pill-count">${pending.length} waiting</span>`}</a>
       <a href="#/admin/rules" class=${tab === 'rules' ? 'on' : ''}><${Icon} name="sliders" size=${16} />Task rules</a>
+      <a href="#/admin/tags" class=${tab === 'tags' ? 'on' : ''}><${Icon} name="tag" size=${16} />Project tags</a>
     </nav>
-    ${tab === 'people' ? html`<${People} s=${s} v=${v} pending=${pending} />` : html`<${Rules} s=${s} />`}
+    ${tab === 'people' ? html`<${People} s=${s} v=${v} pending=${pending} />` : tab === 'rules' ? html`<${Rules} s=${s} />` : html`<${Tags} s=${s} />`}
   </div>`;
 }
 
@@ -88,7 +90,7 @@ function People({ s, v, pending }) {
             <td class="num">${!self && html`<button class="btn icon ghost" onClick=${() => remove(u)} aria-label=${`Remove ${u.name}`} title="Remove"><${Icon} name="trash" size=${16} /></button>`}</td>
           </tr>`;
         })}</tbody></table></div>` : html`<${Empty} title="Nobody matches" />`}
-      <p class="hint" style="margin-top:10px">Team changes apply right away: people see their new teams’ tasks on the projects they’ve joined.</p>
+      <p class="hint" style="margin-top:10px">Teams are each person’s usual roles. Changes apply right away on every project where nobody set their roles differently. To give someone different roles on one project, use Edit on that project’s page.</p>
     </section>
   </div>`;
 }
@@ -101,8 +103,64 @@ function Rules({ s }) {
   };
   return html`<section class="card" style="max-width:760px">
     <h2>Require a Drive upload before closing</h2>
-    <p class="muted" style="margin-bottom:8px">New tasks for these teams start with “Requires a file to close” turned on: someone has to upload at least one file to the project’s Drive folder before the task can be marked done. Anyone editing a task can still change it for that task.</p>
+    <p class="muted" style="margin-bottom:8px">New tasks for these teams start with “Requires a file to close” turned on: someone has to upload at least one file to the project’s Drive folder before the task can be marked done. Admins can still turn it on or off for a single task, or require a file for single checklist items.</p>
     ${TEAMS.map((t) => html`<${Switch} key=${t.id} checked=${req.includes(t.id)} onChange=${(on) => set(t.id, on)} title=${t.id}>
       ${`New ${t.id} tasks need ${t.deliverable} uploaded before they close.`}</${Switch}>`)}
+  </section>`;
+}
+
+// The tags admins can put on projects. Renaming or deleting one changes every project that has it.
+function Tags({ s }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const tags = projectTags(s);
+  const using = (t) => Object.values(s.projects).filter((p) => (p.tags ?? []).includes(t));
+  const run = async (fn, msg) => {
+    setBusy(true);
+    try { await fn(); toast(msg); } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+  const add = (e) => {
+    e.preventDefault();
+    const t = name.trim().replace(/\s+/g, ' ').slice(0, 30);
+    if (!t) return;
+    if (tags.some((x) => x.toLowerCase() === t.toLowerCase())) { toast(`There’s already a “${t}” tag.`, 'error'); return; }
+    run(() => api().updateConfig({ projectTags: [...tags, t] }), `Tag “${t}” added.`).then(() => setName(''));
+  };
+  const rename = (t, next) => {
+    next = next.trim().replace(/\s+/g, ' ').slice(0, 30);
+    if (!next || next === t) return;
+    if (tags.some((x) => x !== t && x.toLowerCase() === next.toLowerCase())) { toast(`There’s already a “${next}” tag.`, 'error'); return; }
+    run(async () => {
+      await api().updateConfig({ projectTags: tags.map((x) => (x === t ? next : x)) });
+      for (const p of using(t)) await api().updateProject(p.id, { tags: p.tags.map((x) => (x === t ? next : x)) });
+    }, `Renamed to “${next}.”`);
+  };
+  const remove = async (t) => {
+    const n = using(t).length;
+    const ok = await confirmDialog({ title: `Delete the “${t}” tag?`, danger: true, confirm: 'Delete tag',
+      body: n ? `It comes off ${n} project${n === 1 ? '' : 's'}. The projects themselves aren’t changed otherwise.` : 'No projects use it.' });
+    if (!ok) return;
+    run(async () => {
+      await api().updateConfig({ projectTags: tags.filter((x) => x !== t) });
+      for (const p of using(t)) await api().updateProject(p.id, { tags: p.tags.filter((x) => x !== t) });
+    }, `Tag “${t}” deleted.`);
+  };
+  return html`<section class="card" style="max-width:760px">
+    <h2>Project tags</h2>
+    <p class="muted" style="margin-bottom:12px">Tags sort projects by kind. Everyone can filter the Projects page by them. Admins pick a project’s tags with Edit, and can add new ones there too.</p>
+    ${tags.length ? html`<div class="tag-admin">${tags.map((t) => {
+      const n = using(t).length;
+      return html`<div class="row" key=${t}>
+        <${Icon} name="tag" size=${16} />
+        <input class="input" defaultValue=${t} maxlength="30" aria-label=${`Rename the ${t} tag`} disabled=${busy}
+          onBlur=${(e) => rename(t, e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { e.target.value = t; e.target.blur(); } }} />
+        <small class="muted nowrap">${n} project${n === 1 ? '' : 's'}</small>
+        <button class="btn icon ghost" onClick=${() => remove(t)} disabled=${busy} aria-label=${`Delete the ${t} tag`} title="Delete"><${Icon} name="trash" size=${16} /></button>
+      </div>`;
+    })}</div>` : html`<p class="muted">No tags yet.</p>`}
+    <form class="row" style="margin-top:14px;gap:8px" onSubmit=${add}>
+      <input class="input" style="flex:1" placeholder="New tag (e.g. Board game)" maxlength="30" value=${name} onInput=${(e) => setName(e.target.value)} aria-label="New tag name" />
+      <button class="btn secondary" disabled=${busy || !name.trim()}><${Icon} name="plus" size=${16} />Add tag</button>
+    </form>
   </section>`;
 }

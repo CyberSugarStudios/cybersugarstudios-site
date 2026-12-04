@@ -6,12 +6,15 @@ rules_version = '2';
 // - Anyone can sign in with Google, but they stay "pending" until an admin approves them
 //   and puts them on one or more teams. Pending and disabled accounts see nothing.
 // - Active members see every project in the Projects directory, so they can join one.
-// - Active members see a task only when it belongs to one of their teams AND they are on
-//   that project's team. Admins see everything.
-// - Active members see the profiles of people who share a team with them.
-// - Only admins create, edit, and delete projects, delete tasks, approve people, and
-//   change anyone's teams or admin access. Members can add or remove only themselves
-//   from a project's team.
+// - Each member has roles on each project they're on: what an admin set for them on that
+//   project (its `roles` map), or else their usual roles (their `teams`).
+// - Active members see a task only when they are on that project's team AND the task belongs
+//   to one of their roles there. Admins see everything.
+// - Active members see the profiles of people who share a usual role or a project with them.
+// - Only admins create, edit, reorder, and delete projects, set roles on them, delete tasks,
+//   approve people, change anyone's teams or admin access, and decide which tasks and
+//   checklist items need a file. Members can add or remove only themselves from a project's
+//   team (and the project from their own list of projects at the same time).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -35,8 +38,27 @@ service cloud.firestore {
         && request.auth.uid in get(projectPath(pid)).data.members;
     }
 
+    // My roles on a project: what an admin set for me there, or else my usual roles.
+    function myRolesOn(pid) {
+      return get(projectPath(pid)).data.get('roles', {}).get(request.auth.uid, me().teams);
+    }
+
     function canSeeTask(t) {
-      return admin() || (active() && t.team in me().teams && memberOf(t.projectId));
+      return admin() || (active() && memberOf(t.projectId) && t.team in myRolesOn(t.projectId));
+    }
+
+    // Teams whose new tasks need a file to close (Admin → Task rules). Matches the portal's default.
+    function orgPath() { return /databases/$(database)/documents/config/org; }
+    function defaultFileTeams() {
+      return exists(orgPath()) ? get(orgPath()).data.get('requiresFileTeams', ['Artist']) : ['Artist'];
+    }
+
+    // Only admins decide whether a task, or any of its checklist items, needs a file.
+    function fileRulesOk() {
+      let t = request.resource.data;
+      return admin() || (resource == null
+        ? t.requiresFile == (t.team in defaultFileTeams()) && t.get('fileSubtasks', []).size() == 0
+        : t.requiresFile == resource.data.requiresFile && t.get('fileSubtasks', []) == resource.data.get('fileSubtasks', []));
     }
 
     function validDate(v) {
@@ -58,6 +80,7 @@ service cloud.firestore {
             || (t.primaryAssignee is string && t.primaryAssignee in t.assigneeIds))
         && t.requiresFile is bool
         && t.subtasks is list && t.subtasks.size() <= 100
+        && t.get('fileSubtasks', []) is list && t.get('fileSubtasks', []).size() <= 100
         && t.attachments is list && t.timeLogs is list
         // A task that requires a file can't be closed until at least one is attached.
         && (t.status != 'done' || t.requiresFile == false || t.attachments.size() > 0);
@@ -77,24 +100,56 @@ service cloud.firestore {
       allow write: if admin();
     }
 
+    // An active person I share a usual role with, or anyone on a project I'm on.
+    function canSeePerson(u) {
+      return active()
+        && ((u.status == 'active' && u.teams.hasAny(me().teams))
+            || u.get('projectIds', []).hasAny(me().get('projectIds', [])));
+    }
+
+    // Joining or leaving a project also adds it to, or takes it off, the person's own list of
+    // projects, in the same write. Only the one project whose membership changed may move.
+    function ownProjectIdsOk() {
+      let before = resource.data.get('projectIds', []);
+      let after = request.resource.data.get('projectIds', []);
+      let added = after.removeAll(before);
+      let removed = before.removeAll(after);
+      return after is list && after.size() <= 500
+        && ((added.size() == 0 && removed.size() == 0)
+            || (added.size() == 1 && removed.size() == 0
+                && existsAfter(projectPath(added[0]))
+                && request.auth.uid in getAfter(projectPath(added[0])).data.members)
+            || (removed.size() == 1 && added.size() == 0
+                && (!existsAfter(projectPath(removed[0]))
+                    || !(request.auth.uid in getAfter(projectPath(removed[0])).data.members))));
+    }
+
+    // A photo people upload is stored small, right on their record.
+    function photoOk() {
+      let p = request.resource.data.get('photoURL', null);
+      return p == null || (p is string && p.size() <= 200000);
+    }
+
     match /users/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || admin()
-        || (active() && resource.data.status == 'active' && resource.data.teams.hasAny(me().teams)));
-      allow list: if admin()
-        || (active() && resource.data.status == 'active' && resource.data.teams.hasAny(me().teams));
+      allow get: if signedIn() && (request.auth.uid == uid || admin() || canSeePerson(resource.data));
+      allow list: if admin() || canSeePerson(resource.data);
 
       // First sign-in: people may only create their own record, as a pending request.
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.status == 'pending'
         && request.resource.data.teams == []
         && request.resource.data.isAdmin == false
-        && request.resource.data.email == request.auth.token.email;
+        && request.resource.data.get('projectIds', []) == []
+        && request.resource.data.email == request.auth.token.email
+        && photoOk();
 
-      // People may change their own name, photo, settings, and planner, nothing else.
-      allow update: if admin()
+      // People may change their own name, photo, settings, and planner, and their list of
+      // projects when they join or leave one, nothing else.
+      allow update: if (admin() && photoOk())
         || (signedIn() && request.auth.uid == uid
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['name', 'photoURL', 'settings', 'plan', 'lastSeenAt']));
+                 .hasOnly(['name', 'photoURL', 'photoCustom', 'settings', 'plan', 'lastSeenAt', 'projectIds'])
+            && photoOk() && ownProjectIdsOk());
 
       allow delete: if admin();
     }
@@ -109,10 +164,12 @@ service cloud.firestore {
       allow read: if canSeeTask(resource.data);
       allow create: if canSeeTask(request.resource.data)
         && validTask(request.resource.data)
+        && fileRulesOk()
         && request.resource.data.createdBy == request.auth.uid;
       allow update: if canSeeTask(resource.data)
         && canSeeTask(request.resource.data)
         && validTask(request.resource.data)
+        && fileRulesOk()
         && request.resource.data.createdBy == resource.data.createdBy;
       allow delete: if admin();
     }

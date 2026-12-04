@@ -76,4 +76,7 @@ export function settingsOf(user) {
   };
 }
 
-export const DEFAULT_CONFIG = Object.freeze({ requiresFileTeams: ['Artist'] });
+export const DEFAULT_CONFIG = Object.freeze({ requiresFileTeams: ['Artist'], projectTags: ['Video game', 'Tabletop game'] });
+
+/** Roles in the standard order, without repeats. */
+export const inTeamOrder = (ids) => TEAM_IDS.filter((t) => ids.includes(t)).concat([...new Set(ids)].filter((t) => !TEAM_IDS.includes(t)));

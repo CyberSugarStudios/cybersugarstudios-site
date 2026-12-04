@@ -4,7 +4,7 @@ import { viewer, nameOf } from './selectors.js';
 import { TEAMS, settingsOf } from './lib/constants.js';
 import { Icon } from './ui/icons.js';
 import { Avatar, go } from './ui/components.js';
-import { Overlays, toast, toastError } from './ui/overlays.js';
+import { Overlays, Modal, toast, toastError } from './ui/overlays.js';
 import { cx } from './lib/util.js';
 import { SignIn, Pending, Disabled, Problem } from './views/gate.js';
 import { Dashboard } from './views/dashboard.js';
@@ -57,8 +57,40 @@ export function App() {
   else if (s.auth === 'disabled') body = html`<${Disabled} s=${s} />`;
   else if (s.auth === 'error') body = html`<${Problem} s=${s} />`;
   else body = html`<${Shell} s=${s} route=${route} />`;
-  return html`${body}<${Overlays} />`;
+  // New accounts choose light or dark on their first sign-in.
+  const askTheme = s.me && s.me.settings?.themeAsked === false && s.mode !== 'demo';
+  return html`${body}${askTheme && html`<${ThemeChoice} me=${s.me} />`}<${Overlays} />`;
 }
+
+function ThemeChoice({ me }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async (theme) => {
+    setBusy(true);
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('csPortalTheme', theme); } catch { /* fine */ }
+    try { await api().updateMe({ settings: { ...settingsOf(me), theme, themeAsked: true } }); } catch (e) { toastError(e); setBusy(false); }
+  };
+  return html`<${Modal} title="Light or dark?" size="narrow" onClose=${() => pick(settingsOf(me).theme)}>
+    <div class="modal-body stack">
+      <p>Pick how the portal looks for you.</p>
+      <div class="theme-pick">
+        ${[['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']].map(([id, label, icon]) => html`<button key=${id} class=${`theme-card ${id}`} onClick=${() => pick(id)} disabled=${busy}>
+          <span class="preview" aria-hidden="true"><i /><i /><i /></span><span class="row" style="gap:6px"><${Icon} name=${icon} size=${16} />${label}</span></button>`)}
+      </div>
+      <p class="hint">You can change this any time in Settings.</p>
+    </div>
+  </${Modal}>`;
+}
+
+// Admins: each person's list of projects (it decides who they can see) follows the projects' members.
+function projectIdChanges(s) {
+  if (!s.me?.isAdmin || !s.allPeople) return [];
+  const want = {};
+  for (const p of Object.values(s.projects)) for (const uid of p.members ?? []) (want[uid] ??= []).push(p.id);
+  return Object.values(s.users).map((u) => ({ uid: u.uid, projectIds: (want[u.uid] ?? []).sort() }))
+    .filter((c) => JSON.stringify([...(s.users[c.uid].projectIds ?? [])].sort()) !== JSON.stringify(c.projectIds));
+}
+let syncingIds = false;
 
 let background = null;          // the page behind an open task
 let openedInApp = false;
@@ -98,6 +130,12 @@ function Shell({ s, route }) {
   const drive = autoDriveAvailable();
   useEffect(() => { if (drive) preloadDrive(); }, [drive]);
   useEffect(() => { if (drive && v.realAdmin) autoCatchUp(s); }, [s.projects, s.users, s.allPeople]);
+  useEffect(() => {
+    const changes = projectIdChanges(s);
+    if (!changes.length || syncingIds) return;
+    syncingIds = true;
+    api().syncProjectIds(changes).catch((e) => console.warn('Couldn’t update project lists', e)).finally(() => { syncingIds = false; });
+  }, [s.projects, s.users, s.allPeople]);
 
   const closeTask = () => {
     if (openedInApp && background) history.back();
@@ -168,14 +206,14 @@ function DriveBanner({ s }) {
   const [busy, setBusy] = useState(false);
   const behind = foldersBehind(s);
   if (!behind.length) return null;
-  const adding = new Set(behind.flatMap((x) => x.add.map((a) => a.uid)));
-  const removing = behind.reduce((n, x) => n + x.remove.length, 0);
+  const all = behind.flatMap((x) => x.changes);
+  const adding = new Set(all.flatMap((c) => c.add.map((a) => a.uid)));
+  const removing = all.reduce((n, c) => n + c.remove.length, 0);
   const projects = behind.map((x) => x.p.name);
-  const where = projects.length === 1 ? `${projects[0]}’s Drive folder` : `${projects.length} project Drive folders`;
+  const where = projects.length === 1 ? `${projects[0]}’s Drive folders` : `${projects.length} projects’ Drive folders`;
   const text = adding.size && !removing
     ? (adding.size === 1 ? `${nameOf(s, [...adding][0])} is waiting for access to ${where}.` : `${adding.size} people are waiting for access to ${where}.`)
-    : !adding.size ? `${where[0].toUpperCase()}${where.slice(1)} is still shared with people who are no longer on the project.`
-      : `Sharing on ${where} is out of date.`;
+    : `Access to ${where} needs updating for the project’s team.`;
   const update = async () => {
     const tokP = connectDrive();
     setBusy(true);

@@ -5,7 +5,7 @@ import {
   initializeTestEnvironment, assertSucceeds, assertFails,
 } from '@firebase/rules-unit-testing';
 import {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, writeBatch,
 } from 'firebase/firestore';
 
 let env;
@@ -33,9 +33,10 @@ beforeEach(async () => {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await setDoc(doc(db, 'users/ari'), user('ari', ['Artist']));
-    await setDoc(doc(db, 'users/wes'), user('wes', ['Writer']));
-    await setDoc(doc(db, 'users/ava'), user('ava', ['Artist', 'Audio']));
+    await setDoc(doc(db, 'users/ari'), user('ari', ['Artist'], { projectIds: ['p1'] }));
+    await setDoc(doc(db, 'users/wes'), user('wes', ['Writer'], { projectIds: ['p1'] }));
+    await setDoc(doc(db, 'users/ava'), user('ava', ['Artist', 'Audio'], { projectIds: ['p2'] }));
+    await setDoc(doc(db, 'users/zed'), user('zed', ['Musician'], { projectIds: [] }));
     await setDoc(doc(db, 'users/boss'), user('boss', [], { isAdmin: true }));
     await setDoc(doc(db, 'users/pat'), user('pat', [], { status: 'pending' }));
     await setDoc(doc(db, 'projects/p1'), { name: 'Interim', status: 'active', members: ['ari', 'wes'] });
@@ -84,11 +85,18 @@ test('people in several teams see each of their teams\' tasks', async () => {
   await assertSucceeds(getDocs(query(collection(db, 'tasks'), where('projectId', '==', 'p2'), where('team', 'in', ['Artist', 'Audio']))));
 });
 
-test('members see only teammates\' profiles', async () => {
+test('members see the profiles of people who share a role or a project with them', async () => {
   const db = as('ari');
-  await assertSucceeds(getDoc(doc(db, 'users/ava')));
-  await assertFails(getDoc(doc(db, 'users/wes')));
+  await assertSucceeds(getDoc(doc(db, 'users/ava')));   // both Artists
+  await assertSucceeds(getDoc(doc(db, 'users/wes')));   // both on p1
+  await assertFails(getDoc(doc(db, 'users/zed')));      // nothing in common
   await assertSucceeds(getDocs(query(collection(db, 'users'), where('status', '==', 'active'), where('teams', 'array-contains-any', ['Artist']))));
+  await assertSucceeds(getDocs(query(collection(db, 'users'), where('projectIds', 'array-contains-any', ['p1']))));
+  await assertFails(getDocs(query(collection(db, 'users'), where('projectIds', 'array-contains-any', ['p2']))));
+  await assertFails(getDocs(query(collection(db, 'users'), where('projectIds', 'array-contains-any', ['p1', 'p2']))));
+  // Part of a long list of projects (the portal asks about 30 at a time).
+  await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/ari'), { projectIds: ['p1', 'p3', 'p4'] }));
+  await assertSucceeds(getDocs(query(collection(db, 'users'), where('projectIds', 'array-contains-any', ['p1', 'p3']))));
   await assertFails(getDocs(collection(db, 'users')));
 });
 
@@ -100,6 +108,23 @@ test('members can change their own settings but not their teams, status, or admi
   await assertFails(updateDoc(doc(db, 'users/ari'), { isAdmin: true }));
   await assertFails(updateDoc(doc(db, 'users/ari'), { status: 'disabled' }));
   await assertFails(updateDoc(doc(db, 'users/ava'), { settings: { theme: 'light' } }));
+});
+
+test('joining or leaving a project updates the person\'s own list of projects, and nothing else can', async () => {
+  const db = as('zed');
+  const join = writeBatch(db);
+  join.update(doc(db, 'projects/p2'), { members: arrayUnion('zed') });
+  join.update(doc(db, 'users/zed'), { projectIds: arrayUnion('p2') });
+  await assertSucceeds(join.commit());
+  await assertSucceeds(getDoc(doc(db, 'users/ava')));   // now shares p2
+  await assertFails(updateDoc(doc(db, 'users/zed'), { projectIds: arrayUnion('p1') }));         // not on p1
+  await assertFails(updateDoc(doc(db, 'users/zed'), { projectIds: ['p2', 'p1', 'old'] }));       // more than one at once
+  await assertFails(updateDoc(doc(db, 'users/ari'), { projectIds: arrayUnion('p2') }));          // someone else
+  const leave = writeBatch(db);
+  leave.update(doc(db, 'projects/p2'), { members: arrayRemove('zed') });
+  leave.update(doc(db, 'users/zed'), { projectIds: arrayRemove('p2') });
+  await assertSucceeds(leave.commit());
+  await assertFails(updateDoc(doc(as('ari'), 'users/ari'), { projectIds: arrayRemove('p1') }));  // still on p1
 });
 
 test('members can join and leave projects, but only themselves', async () => {
@@ -122,11 +147,54 @@ test('only admins create, edit, and delete projects', async () => {
   await assertSucceeds(setDoc(doc(db, 'projects/p9'), { name: 'New game', status: 'planning', members: [] }));
   await assertSucceeds(updateDoc(doc(db, 'projects/p1'), { description: 'edited' }));
   await assertSucceeds(deleteDoc(doc(db, 'projects/p9')));
+  await assertFails(updateDoc(doc(as('ari'), 'projects/p1'), { roles: { ari: ['Writer'] } }));
+  await assertFails(updateDoc(doc(as('ari'), 'projects/p1'), { order: 0 }));
+  await assertFails(updateDoc(doc(as('ari'), 'projects/p1'), { lead: 'ari' }));
+  await assertSucceeds(updateDoc(doc(db, 'projects/p1'), { roles: { ari: ['Writer'] }, order: 0, lead: 'ari', tags: ['Video game'] }));
+});
+
+test('roles an admin sets on a project replace the person\'s usual roles there', async () => {
+  await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'projects/p1'), { roles: { ari: ['Writer', 'Audio'] } }));
+  const db = as('ari');
+  await assertSucceeds(getDoc(doc(db, 'tasks/t2')));   // Writer task: ari is a Writer on p1
+  await assertFails(getDoc(doc(db, 'tasks/t1')));      // Artist task: not ari's role on p1
+  await assertSucceeds(getDocs(query(collection(db, 'tasks'), where('projectId', '==', 'p1'), where('team', 'in', ['Writer', 'Audio']))));
+  await assertFails(getDocs(query(collection(db, 'tasks'), where('projectId', '==', 'p1'), where('team', 'in', ['Artist']))));
+  await assertSucceeds(setDoc(doc(db, 'tasks/n1'), task({ team: 'Audio' })));
+  await assertFails(setDoc(doc(db, 'tasks/n2'), task({ requiresFile: true })));
+  // Other members keep their usual roles.
+  await assertSucceeds(getDoc(doc(as('wes'), 'tasks/t2')));
+});
+
+test('only admins decide which tasks and checklist items need a file', async () => {
+  const db = as('ari');
+  // New tasks must start with the studio's default for their team (Artist tasks need a file by default).
+  await assertFails(setDoc(doc(db, 'tasks/n1'), task({ requiresFile: false })));
+  await assertSucceeds(setDoc(doc(db, 'tasks/n2'), task({ requiresFile: true })));
+  await assertFails(setDoc(doc(db, 'tasks/n3'), task({ requiresFile: true, fileSubtasks: ['s1'] })));
+  await assertFails(updateDoc(doc(db, 'tasks/t1'), { requiresFile: true }));
+  await assertFails(updateDoc(doc(db, 'tasks/t1'), { fileSubtasks: ['s1'] }));
+  await assertSucceeds(updateDoc(doc(as('boss'), 'tasks/t1'), { requiresFile: true, fileSubtasks: ['s1'] }));
+  await assertSucceeds(updateDoc(doc(db, 'tasks/t1'), { status: 'doing' }));                 // other edits still fine
+  await assertFails(updateDoc(doc(db, 'tasks/t1'), { fileSubtasks: [] }));
+  await assertFails(updateDoc(doc(db, 'tasks/t1'), { requiresFile: false }));
+  // The default follows Admin → Task rules.
+  await setDoc(doc(as('boss'), 'config/org'), { requiresFileTeams: [] });
+  await assertSucceeds(setDoc(doc(db, 'tasks/n4'), task({ requiresFile: false })));
+  await assertFails(setDoc(doc(db, 'tasks/n5'), task({ requiresFile: true })));
+});
+
+test('people can upload a small photo of their own', async () => {
+  const db = as('ari');
+  await assertSucceeds(updateDoc(doc(db, 'users/ari'), { photoURL: `data:image/jpeg;base64,${'A'.repeat(20000)}`, photoCustom: true }));
+  await assertFails(updateDoc(doc(db, 'users/ari'), { photoURL: `data:image/jpeg;base64,${'A'.repeat(250000)}` }));
+  await assertSucceeds(updateDoc(doc(db, 'users/ari'), { photoURL: null, photoCustom: false }));
+  await assertFails(updateDoc(doc(db, 'users/ava'), { photoURL: null }));
 });
 
 test('members create and edit tasks for their teams; only admins delete', async () => {
   const db = as('ari');
-  await assertSucceeds(setDoc(doc(db, 'tasks/n1'), task()));
+  await assertSucceeds(setDoc(doc(db, 'tasks/n1'), task({ requiresFile: true })));
   await assertFails(setDoc(doc(db, 'tasks/n2'), task({ team: 'Writer' })));
   await assertFails(setDoc(doc(db, 'tasks/n3'), task({ projectId: 'p2' })));
   await assertFails(setDoc(doc(db, 'tasks/n4'), task({ createdBy: 'ava' })));
@@ -140,13 +208,13 @@ test('an assigned task needs a primary assignee from its assignees', async () =>
   const db = as('ari');
   await assertFails(setDoc(doc(db, 'tasks/n1'), task({ assigneeIds: ['ari', 'ava'], primaryAssignee: null })));
   await assertFails(setDoc(doc(db, 'tasks/n2'), task({ assigneeIds: ['ari'], primaryAssignee: 'ava' })));
-  await assertSucceeds(setDoc(doc(db, 'tasks/n3'), task({ assigneeIds: ['ari', 'ava'], primaryAssignee: 'ava' })));
-  await assertSucceeds(setDoc(doc(db, 'tasks/n4'), task({ assigneeIds: [], primaryAssignee: null })));
+  await assertSucceeds(setDoc(doc(db, 'tasks/n3'), task({ assigneeIds: ['ari', 'ava'], primaryAssignee: 'ava', requiresFile: true })));
+  await assertSucceeds(setDoc(doc(db, 'tasks/n4'), task({ assigneeIds: [], primaryAssignee: null, requiresFile: true })));
 });
 
 test('a task that requires a file cannot close without one', async () => {
   const db = as('ari');
-  await assertSucceeds(updateDoc(doc(db, 'tasks/t1'), { requiresFile: true }));
+  await assertSucceeds(updateDoc(doc(as('boss'), 'tasks/t1'), { requiresFile: true }));
   await assertFails(updateDoc(doc(db, 'tasks/t1'), { status: 'done' }));
   await assertSucceeds(updateDoc(doc(db, 'tasks/t1'), {
     attachments: [{ id: 'f1', name: 'hallway.png', url: 'https://drive.google.com/file/d/f1/view' }],

@@ -4,6 +4,7 @@
 import { googleDrive } from './config.js';
 import { TEAM_IDS } from './lib/constants.js';
 import { driveId } from './lib/util.js';
+import { rolesOn } from './selectors.js';
 
 export const driveConfigured = () => !!(googleDrive.apiKey && googleDrive.clientId);
 
@@ -156,22 +157,42 @@ export async function createProjectFolders(tok, { name, rootId }) {
 export const renameFolder = (tok, id, name) => call(tok, `files/${id}`, { method: 'PATCH', query: { fields: 'id' }, body: { name } });
 
 /**
- * Who a portal-made project folder should be shared with: the project's active members and the studio's
- * active admins, as editors. Returns who to add and which of the portal's earlier shares to take back.
+ * The portal's record of who it shared a project's folders with: { project | role: { uid: permissionId } }.
+ * Folders shared by an earlier version (one flat { uid: permissionId } on the project folder) read as
+ * shares of the project folder, so they're moved to the right role folders on the next update.
+ */
+export function sharesByFolder(driveShares) {
+  if (!driveShares) return {};
+  const values = Object.values(driveShares);
+  return values.length && typeof values[0] === 'string' ? { project: driveShares } : driveShares;
+}
+
+/**
+ * Who should have edit access to each of a portal-made project's folders:
+ * - admins: the whole project folder (and so every role folder in it);
+ * - other members: only the folders for their roles on this project.
+ * Returns [{ key, folderId, add: [{ uid, email }], remove: [uid] }] for folders whose sharing is out of date.
  * Pass everyone=false while the full list of people is still loading, so nobody loses access by mistake.
  */
 export function folderAccessChanges(p, users, everyone = true) {
-  if (!p?.driveFolderId || !p.driveOwner) return { add: [], remove: [] };
-  const want = new Map();
+  if (!p?.driveFolderId || !p.driveOwner) return [];
+  const folders = { project: p.driveFolderId, ...(p.teamFolderIds ?? {}) };
+  const want = Object.fromEntries(Object.keys(folders).map((k) => [k, new Map()]));
   for (const u of Object.values(users ?? {})) {
     if (!u?.uid || u.uid === p.driveOwner || u.status !== 'active' || !u.email) continue;
-    if (u.isAdmin || (p.members ?? []).includes(u.uid)) want.set(u.uid, u.email);
+    if (u.isAdmin) { want.project.set(u.uid, u.email); continue; }
+    if (!(p.members ?? []).includes(u.uid)) continue;
+    for (const role of rolesOn(p, u)) want[role]?.set(u.uid, u.email);
   }
-  const have = p.driveShares ?? {};
-  return {
-    add: [...want].filter(([uid]) => !have[uid]).map(([uid, email]) => ({ uid, email })),
-    remove: everyone ? Object.keys(have).filter((uid) => !want.has(uid)) : [],
-  };
+  const shares = sharesByFolder(p.driveShares);
+  const out = [];
+  for (const key of Object.keys(folders)) {
+    const have = shares[key] ?? {};
+    const add = [...want[key]].filter(([uid]) => !have[uid]).map(([uid, email]) => ({ uid, email }));
+    const remove = everyone ? Object.keys(have).filter((uid) => !want[key].has(uid)) : [];
+    if (add.length || remove.length) out.push({ key, folderId: folders[key], add, remove });
+  }
+  return out;
 }
 
 async function shareWith(tok, folderId, email) {

@@ -1,4 +1,4 @@
-import { html } from '../../vendor/preact-htm.js';
+import { html, useState } from '../../vendor/preact-htm.js';
 import { Icon } from './icons.js';
 import { cx, initials, hashColor } from '../lib/util.js';
 import { statusLabel, priorityLabel, teamInfo, isOpen } from '../lib/constants.js';
@@ -6,9 +6,11 @@ import { dueText, today } from '../lib/dates.js';
 
 export function Avatar({ user, size = 28, primary = false, title }) {
   const name = user?.name ?? '?';
+  const url = user?.photoURL;
+  const [broken, setBroken] = useState('');           // a photo that didn't load (an old Google link, say): show initials
   return html`<span class=${cx('avatar', hashColor(user?.uid ?? name), primary && 'primary')}
     style=${`width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px`} title=${title ?? name}>
-    ${user?.photoURL ? html`<img src=${user.photoURL} alt="" referrerpolicy="no-referrer" loading="lazy" />` : initials(name)}
+    ${url && broken !== url ? html`<img src=${url} alt="" referrerpolicy="no-referrer" loading="lazy" onError=${() => setBroken(url)} />` : initials(name)}
   </span>`;
 }
 

@@ -2,10 +2,10 @@
 import { html, useState, useEffect } from '../../vendor/preact-htm.js';
 import { STATUSES, PRIORITIES, TEAMS, isOpen, statusLabel, projectStatusLabel } from '../lib/constants.js';
 import { today, addDays, startOfWeek, fmtMinutes } from '../lib/dates.js';
-import { storageGet, storageSet, cx } from '../lib/util.js';
+import { storageGet, storageSet, cx, andList } from '../lib/util.js';
 import {
   workProjects, visibleTasks, visibleUsers, userOf, isMine, mySubtasks, isUnassigned, sortTasks, subtaskProgress,
-  needsFile, totalMinutes, isMember,
+  needsFile, owesFile, totalMinutes, isMember,
 } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatars, StatusChip, PriorityChip, TeamChip, Due, Empty, Seg, go } from '../ui/components.js';
@@ -67,16 +67,18 @@ export function TasksView({ s, v, route }) {
   }
   const project = s.projects[pid];
   const projectTasks = tasks.filter((t) => t.projectId === pid);
-  const filtered = sortTasks(applyFilters(projectTasks, f, v.uid), f.sort);
-  const teamsHere = v.isAdmin ? TEAMS.map((t) => t.id) : v.teams;
+  const teamsHere = v.isAdmin ? TEAMS.map((t) => t.id) : v.rolesOn(project);
   const people = visibleUsers(s, v).filter((u) => u.status === 'active' && (project.members ?? []).includes(u.uid));
-  const canCreate = v.isAdmin || (v.teams.length && isMember(v, project));
+  const canCreate = v.isAdmin || (teamsHere.length && isMember(v, project));
+  // A saved role filter from another project doesn't apply here.
+  const fx = teamsHere.includes(f.team) ? f : { ...f, team: 'all' };
+  const filtered = sortTasks(applyFilters(projectTasks, fx, v.uid), f.sort);
   const filtersOn = JSON.stringify({ ...f, sort: 0, group: 0 }) !== JSON.stringify({ ...DEFAULT_FILTERS, sort: 0, group: 0 });
   const base = `#/tasks/${encodeURIComponent(pid)}`;
 
   return html`<div class="page">
     <div class="page-head">
-      <div><h1>Tasks</h1><p>${v.isAdmin ? 'Every team’s tasks, by project.' : `${v.teams.join(', ')} tasks on your projects.`}</p></div>
+      <div><h1>Tasks</h1><p>${v.isAdmin ? 'Every team’s tasks, by project.' : teamsHere.length ? `Your ${andList(teamsHere)} tasks on ${project.name}.` : `You don’t have a role on ${project.name} yet. An admin sets roles on its project page.`}</p></div>
       <div class="actions">
         <${Seg} label="Task view" value=${viewMode} onChange=${(m) => go(m === 'gantt' ? `${base}/gantt` : base)}
           options=${[{ id: 'list', label: 'List', icon: 'list' }, { id: 'gantt', label: 'Gantt', icon: 'gantt' }]} />
@@ -101,7 +103,7 @@ export function TasksView({ s, v, route }) {
           <option value="any">Anyone</option><option value="me">Me</option><option value="unassigned">Unassigned</option>
           ${people.filter((u) => u.uid !== v.uid).map((u) => html`<option value=${u.uid}>${u.name}</option>`)}
         </select></label>
-        ${teamsHere.length > 1 && html`<label>Team <select class="input" value=${f.team} onChange=${(e) => setF({ team: e.target.value })}>
+        ${teamsHere.length > 1 && html`<label>Team <select class="input" value=${fx.team} onChange=${(e) => setF({ team: e.target.value })}>
           <option value="all">${v.isAdmin ? 'All teams' : 'All my teams'}</option>${teamsHere.map((t) => html`<option value=${t}>${t}</option>`)}</select></label>`}
         <label>Status <select class="input" value=${f.status} onChange=${(e) => setF({ status: e.target.value })}>
           <option value="open">Open</option>${STATUSES.map((st) => html`<option value=${st.id}>${st.label}</option>`)}<option value="all">All</option></select></label>
@@ -164,7 +166,7 @@ export function TaskRow({ s, v, task }) {
       <div class="meta">
         <${PriorityChip} priority=${task.priority} />
         ${total > 0 && html`<span title="Subtasks done"><${Icon} name="checklist" size=${14} />${done}/${total}</span>`}
-        ${needsFile(task) ? html`<span class="chip need"><${Icon} name="upload" size=${12} />Needs file</span>`
+        ${owesFile(task) ? html`<span class="chip need"><${Icon} name="upload" size=${12} />Needs file</span>`
           : (task.attachments ?? []).length > 0 && html`<span title="Files attached"><${Icon} name="clip" size=${14} />${task.attachments.length}</span>`}
         ${mins > 0 && html`<span title="Time logged"><${Icon} name="clock" size=${14} />${fmtMinutes(mins)}</span>`}
         ${mySubtasks(task, v.uid).length > 0 && !isMine(task, v.uid) && html`<span class="tag-sub" style="color:var(--accent);font-weight:800">Your subtask</span>`}

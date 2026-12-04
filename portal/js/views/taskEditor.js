@@ -1,15 +1,16 @@
 // Task details: opens over the current page. Existing tasks save as you edit; new tasks save on "Create task".
 import { html, useState, useEffect, useLayoutEffect, useRef } from '../../vendor/preact-htm.js';
 import { api, getState } from '../store.js';
-import { STATUSES, PRIORITIES, TEAM_IDS, teamInfo, isOpen, projectStatusLabel } from '../lib/constants.js';
+import { STATUSES, PRIORITIES, teamInfo, isOpen, projectStatusLabel } from '../lib/constants.js';
 import { fmtMinutes, fmtAgo, fmtFull, fromMillis } from '../lib/dates.js';
 import { rid, cx, driveId, isGoogleUrl, safeUrl } from '../lib/util.js';
 import {
   workProjects, candidatesFor, userOf, nameOf, needsFile, totalMinutes, subtaskProgress, teamFolder, creatableTeams, isMember,
+  subNeedsFileRule, subNeedsFile,
 } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Progress, Switch } from '../ui/components.js';
-import { Modal, toast, toastError, confirmDialog, timeDialog } from '../ui/overlays.js';
+import { Modal, toast, toastError, confirmDialog, timeDialog, promptDialog } from '../ui/overlays.js';
 import { setStatus, toggleSubtask, logTime } from '../actions.js';
 import { driveConfigured, pickDriveFiles, pickLocalFiles } from '../drive.js';
 import { waitingForAccess, folderOwnerName } from '../driveProjects.js';
@@ -42,14 +43,16 @@ function EditableText({ value, onCommit, multiline, wrap, className, placeholder
     : html`<input ...${common} onKeyDown=${(e) => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { setV(value ?? ''); } }} />`;
 }
 
+const fileDefault = (s, team) => (s.config.requiresFileTeams ?? []).includes(team);
+
 function newDraft(s, v, query) {
-  const projects = workProjects(s, v);
+  const projects = workProjects(s, v).filter((p) => creatableTeams(v, p).length);
   const projectId = (query.project && s.projects[query.project] && isMember(v, s.projects[query.project])) ? query.project : projects[0]?.id ?? '';
-  const teams = creatableTeams(v, TEAM_IDS);
+  const teams = creatableTeams(v, s.projects[projectId]);
   const team = teams.includes(query.team) ? query.team : teams[0] ?? '';
   return {
     projectId, team, title: '', description: '', status: 'todo', priority: 'normal', startDate: null, dueDate: query.due || null,
-    assigneeIds: [], primaryAssignee: null, requiresFile: (s.config.requiresFileTeams ?? []).includes(team),
+    assigneeIds: [], primaryAssignee: null, requiresFile: fileDefault(s, team), fileSubtasks: [],
     attachments: [], subtasks: [], timeLogs: [],
   };
 }
@@ -110,10 +113,12 @@ export function TaskEditor({ s, v, id, query, onClose }) {
     try { await api().deleteTask(id); toast('Task deleted.'); onClose(); } catch (e) { toastError(e, 'The task wasn’t deleted'); }
   };
 
-  const projects = workProjects(s, v);
-  const teams = creatableTeams(v, TEAM_IDS);
+  // Projects this task can move to: ones where this person works in the task's role (any role while drafting).
+  const projects = workProjects(s, v).filter((p) => (isNew ? creatableTeams(v, p).length : creatableTeams(v, p).includes(task.team)));
+  const teams = creatableTeams(v, project);
   const candidates = candidatesFor(s, task);
   const { done, total } = subtaskProgress(task);
+  const attach = useAttach({ task, project, patch, me });
 
   const foot = isNew
     ? html`<button class="btn ghost" onClick=${onClose}>Cancel</button><button class="btn primary" onClick=${create} disabled=${saving}>${saving ? 'Creating…' : 'Create task'}</button>`
@@ -137,8 +142,8 @@ export function TaskEditor({ s, v, id, query, onClose }) {
             : html`<${EditableText} multiline value=${task.description} placeholder="Add details, links, or acceptance notes" label="Description" onCommit=${(d) => patch({ description: d })} />`}
         </div>
 
-        <${Subtasks} s=${s} task=${task} isNew=${isNew} patch=${patch} candidates=${candidates} done=${done} total=${total} />
-        <${Files} s=${s} task=${task} project=${project} patch=${patch} me=${me} isNew=${isNew} />
+        <${Subtasks} s=${s} v=${v} task=${task} isNew=${isNew} patch=${patch} candidates=${candidates} done=${done} total=${total} attach=${attach} />
+        <${Files} s=${s} task=${task} project=${project} patch=${patch} me=${me} isNew=${isNew} attach=${attach} />
         ${!isNew && html`<${TimeLog} s=${s} task=${task} patch=${patch} me=${me} v=${v} />`}
       </div>
 
@@ -161,21 +166,26 @@ export function TaskEditor({ s, v, id, query, onClose }) {
         </div>
         ${task.startDate && task.dueDate && task.dueDate < task.startDate && html`<p class="overdue hint">The due date is before the start date.</p>`}
         <label class="field"><span>Project</span>
-          <select class="input" value=${task.projectId} onChange=${(e) => patchTidy({ projectId: e.target.value })}>
+          <select class="input" value=${task.projectId} onChange=${(e) => {
+            const projectId = e.target.value;
+            const roles = creatableTeams(v, s.projects[projectId]);
+            if (isNew && !roles.includes(task.team)) patchTidy({ projectId, team: roles[0] ?? '', requiresFile: fileDefault(s, roles[0]) });
+            else patchTidy({ projectId });
+          }}>
             ${projects.concat(projects.some((p) => p.id === task.projectId) || !project ? [] : [project]).map((p) => html`<option value=${p.id}>${p.name}${p.status !== 'active' ? ` (${projectStatusLabel(p.status)})` : ''}</option>`)}
           </select></label>
         <label class="field"><span>Team</span>
           <select class="input" value=${task.team} onChange=${(e) => {
             const team = e.target.value;
-            patchTidy(isNew ? { team, requiresFile: (s.config.requiresFileTeams ?? []).includes(team) } : { team });
+            patchTidy(isNew ? { team, requiresFile: fileDefault(s, team) } : { team });
           }} disabled=${teams.length < 2 && teams.includes(task.team)}>
             ${teams.concat(teams.includes(task.team) ? [] : [task.team]).map((t) => html`<option value=${t}>${t}</option>`)}
           </select></label>
         <${Assignees} s=${s} task=${task} patch=${patch} candidates=${candidates} me=${me} />
-        <div>
-          <${Switch} checked=${!!task.requiresFile} onChange=${(on) => patch({ requiresFile: on })} title="Requires a file to close">
-            Someone must upload at least one file to the project’s Drive folder before this task can be closed.</${Switch}>
-        </div>
+        ${v.isAdmin
+          ? html`<div><${Switch} checked=${!!task.requiresFile} onChange=${(on) => patch({ requiresFile: on })} title="Requires a file to close">
+            Someone must upload at least one file to the project’s Drive folder before this task can be closed. Only admins can change this.</${Switch}></div>`
+          : task.requiresFile && html`<p class="hint row" style="gap:6px;align-items:flex-start"><${Icon} name="clip" size=${14} />This task needs a file before it can close. Only admins can change that.</p>`}
         ${!isNew && html`<div class="hint">
           Created by ${nameOf(s, task.createdBy)} ${fmtAgo(task.createdAt)}${task.updatedAt && task.updatedAt !== task.createdAt ? html`<br />Updated ${fmtAgo(task.updatedAt)} by ${nameOf(s, task.updatedBy)}` : ''}
           ${task.status === 'done' && task.completedAt ? html`<br />Closed ${fmtFull(fromMillis(task.completedAt))} by ${nameOf(s, task.completedBy)}` : ''}
@@ -218,9 +228,15 @@ function Assignees({ s, task, patch, candidates, me }) {
   </div>`;
 }
 
-function Subtasks({ s, task, isNew, patch, candidates, done, total }) {
+function Subtasks({ s, v, task, isNew, patch, candidates, done, total, attach }) {
   const [adding, setAdding] = useState('');
   const subs = task.subtasks ?? [];
+  const fileRule = task.fileSubtasks ?? [];
+  const toggleRule = (sid) => patch({ fileSubtasks: fileRule.includes(sid) ? fileRule.filter((x) => x !== sid) : [...fileRule, sid] });
+  const check = (x) => {
+    if (!x.done && subNeedsFile(task, x.id)) { toast(`“${x.title}” needs a file first. Use “Add file” on that item.`, 'error'); return; }
+    if (isNew) update(x.id, { done: !x.done, doneAt: x.done ? null : Date.now() }); else toggleSubtask(task, x.id);
+  };
   const update = (sid, p) => patch({ subtasks: subs.map((x) => (x.id === sid ? { ...x, ...p } : x)) });
   const add = (e) => {
     e.preventDefault();
@@ -235,47 +251,79 @@ function Subtasks({ s, task, isNew, patch, candidates, done, total }) {
       ${total > 0 && html`<span class="muted" style="font-weight:700">${done} of ${total} done</span>`}</div>
     ${total > 0 && html`<div style="margin-bottom:8px"><${Progress} value=${done} total=${total} label="Checklist progress" /></div>`}
     <div class="subtasks">
-      ${subs.map((x) => html`<div class=${cx('subtask', x.done && 'done')} key=${x.id}>
+      ${subs.map((x) => {
+        const ruled = subNeedsFileRule(task, x.id);
+        const itemFiles = (task.attachments ?? []).filter((a) => a.subtaskId === x.id);
+        // People can't delete an item an admin said needs a file, or that would skip the requirement.
+        const locked = ruled && !v.isAdmin;
+        return html`<div class=${cx('subtask', x.done && 'done')} key=${x.id}>
         <input type="checkbox" class="check" checked=${x.done} aria-label=${x.done ? `Reopen ${x.title}` : `Close ${x.title}`}
-          onChange=${(e) => { e.target.checked = x.done; if (isNew) update(x.id, { done: !x.done }); else toggleSubtask(task, x.id); }} />
-        <span class="grow"><${EditableText} value=${x.title} label="Subtask" onCommit=${(t) => (t ? update(x.id, { title: t }) : patch({ subtasks: subs.filter((y) => y.id !== x.id) }))} /></span>
+          onChange=${(e) => { e.target.checked = x.done; check(x); }} />
+        <span class="grow"><${EditableText} value=${x.title} label="Subtask" onCommit=${(t) => (t ? update(x.id, { title: t }) : !locked && patch({ subtasks: subs.filter((y) => y.id !== x.id) }))} /></span>
         ${mins(x.id) > 0 && html`<span class="logged" title="Time logged"><${Icon} name="clock" size=${12} /> ${fmtMinutes(mins(x.id))}</span>`}
         <select class="input" value=${x.assignee ?? ''} onChange=${(e) => update(x.id, { assignee: e.target.value || null })} aria-label=${`Assignee for ${x.title}`}>
           <option value="">Unassigned</option>
           ${candidates.map((u) => html`<option value=${u.uid}>${u.name}</option>`)}
           ${x.assignee && !candidates.some((u) => u.uid === x.assignee) && html`<option value=${x.assignee}>${nameOf(s, x.assignee)}</option>`}
         </select>
-        <button class="btn icon ghost" onClick=${() => patch({ subtasks: subs.filter((y) => y.id !== x.id) })} aria-label=${`Remove ${x.title}`}><${Icon} name="x" size=${16} /></button>
-      </div>`)}
+        ${v.isAdmin && html`<button class=${cx('btn icon ghost need-toggle', ruled && 'on')} onClick=${() => toggleRule(x.id)} aria-pressed=${ruled}
+          aria-label=${ruled ? `Stop requiring a file for ${x.title}` : `Require a file for ${x.title}`} title=${ruled ? 'Needs a file (click to turn off)' : 'Require a file for this item'}><${Icon} name="clip" size=${16} /></button>`}
+        ${!locked && html`<button class="btn icon ghost" onClick=${() => patch({ subtasks: subs.filter((y) => y.id !== x.id) })} aria-label=${`Remove ${x.title}`}><${Icon} name="x" size=${16} /></button>`}
+        ${ruled && html`<div class="sub-files">
+          ${itemFiles.length ? itemFiles.map((f) => html`<span key=${f.id} class="chip ok-file"><${Icon} name="check" size=${12} />${f.url ? html`<a href=${f.url} target="_blank" rel="noopener">${f.name}</a>` : f.name}</span>`)
+            : html`<span class="chip need">Needs a file</span>`}
+          <button class="btn sm ghost" onClick=${() => (attach.canUpload ? attach.upload(x.id, x.title) : attach.addLink(x.id, x.title))} disabled=${attach.busy === x.id}>
+            <${Icon} name=${attach.canUpload ? 'upload' : 'link'} size=${14} />${attach.busy === x.id ? 'Opening Drive…' : 'Add file'}</button>
+        </div>`}
+      </div>`;
+      })}
     </div>
     <form onSubmit=${add} class="row" style="margin-top:6px">
       <input class="input grow" placeholder="Add a checklist item" value=${adding} onInput=${(e) => setAdding(e.target.value)} aria-label="New checklist item" />
       <button class="btn secondary" disabled=${!adding.trim()}><${Icon} name="plus" size=${16} />Add</button>
     </form>
-    ${total > 0 && html`<p class="hint" style="margin-top:6px">Each item can have its own assignee. Closing items doesn’t close the task.</p>`}
+    ${total > 0 && html`<p class="hint" style="margin-top:6px">Each item can have its own assignee. Closing items doesn’t close the task.${v.isAdmin ? ' Use the paperclip to make an item need a file before it can be checked off.' : ''}</p>`}
   </section>`;
 }
 
-function Files({ s, task, project, patch, me, isNew }) {
-  const [linkOpen, setLinkOpen] = useState(false);
-  const [link, setLink] = useState({ name: '', url: '' });
-  const [busy, setBusy] = useState(false);
+// Adding files to a task, or to one of its checklist items: Google's picker into the role's Drive folder,
+// or a pasted Drive link. Demo mode picks files from this computer.
+function useAttach({ task, project, patch, me }) {
+  const [busy, setBusy] = useState(null);
   const files = task.attachments ?? [];
   const folder = teamFolder(project, task.team);
   const demo = getState().mode === 'demo';
   const canUpload = demo || (driveConfigured() && !!driveId(folder));
-  const waiting = !demo && canUpload && waitingForAccess(project, me.uid);
-  const add = (list) => {
-    const fresh = list.filter((f) => !files.some((x) => x.id === f.id))
-      .map((f) => ({ id: f.id || rid(8), name: f.name || 'Drive file', url: f.url || '', mimeType: f.mimeType || '', uploadedBy: me.uid, at: Date.now() }));
+  const add = (list, subtaskId = null) => {
+    const fresh = list.map((f) => {
+      const base = f.id || rid(8);
+      return { id: subtaskId ? `${base}:${subtaskId}` : base, name: f.name || 'Drive file', url: f.url || '', mimeType: f.mimeType || '', uploadedBy: me.uid, at: Date.now(), ...(subtaskId ? { subtaskId } : {}) };
+    }).filter((f) => !files.some((x) => x.id === f.id));
     if (fresh.length) { patch({ attachments: [...files, ...fresh] }); toast(`${fresh.length === 1 ? 'File' : `${fresh.length} files`} added.`); }
   };
-  const upload = async () => {
-    setBusy(true);
+  const upload = async (subtaskId = null, label = '') => {
+    setBusy(subtaskId ?? 'task');
     try {
-      add(demo ? await pickLocalFiles() : await pickDriveFiles({ folderUrl: folder, email: me.email, title: `Add files to ${project?.name ?? 'the project'} › ${task.team}` }));
-    } catch (e) { toastError(e, 'Drive didn’t open'); } finally { setBusy(false); }
+      add(demo ? await pickLocalFiles() : await pickDriveFiles({ folderUrl: folder, email: me.email, title: `Add files to ${project?.name ?? 'the project'} › ${task.team}${label ? ` › ${label}` : ''}` }), subtaskId);
+    } catch (e) { toastError(e, 'Drive didn’t open'); } finally { setBusy(null); }
   };
+  const addLink = async (subtaskId, label) => {
+    const url = await promptDialog({
+      title: `Add a file for “${label}”`, label: 'Google Drive or Docs link', placeholder: 'https://drive.google.com/…', confirm: 'Add',
+      validate: (val) => (isGoogleUrl(safeUrl(val)) ? '' : 'Paste a Google Drive or Google Docs link.'),
+    });
+    if (url) add([{ id: driveId(url) || rid(8), name: 'Drive file', url: safeUrl(url) }], subtaskId);
+  };
+  return { files, folder, demo, canUpload, add, upload, addLink, busy };
+}
+
+function Files({ s, task, project, patch, me, isNew, attach }) {
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [link, setLink] = useState({ name: '', url: '' });
+  const { files, folder, demo, canUpload, add, busy } = attach;
+  const waiting = !demo && canUpload && waitingForAccess(project, me.uid, [task.team]);
+  const upload = () => attach.upload();
+  const subTitle = (sid) => (task.subtasks ?? []).find((x) => x.id === sid)?.title;
   const addLink = (e) => {
     e.preventDefault();
     const url = safeUrl(link.url);
@@ -296,17 +344,17 @@ function Files({ s, task, project, patch, me, isNew }) {
     ${files.length > 0 && html`<div class="files">${files.map((f) => html`<div class="file" key=${f.id}>
       <${Icon} name="drive" size=${16} />
       ${f.url ? html`<a href=${f.url} target="_blank" rel="noopener">${f.name}</a>` : html`<b style="flex:1">${f.name}</b>`}
-      <small class="muted nowrap">${nameOf(s, f.uploadedBy)}${f.at ? `, ${fmtAgo(f.at)}` : ''}</small>
+      <small class="muted nowrap">${f.subtaskId && subTitle(f.subtaskId) ? `${subTitle(f.subtaskId)} · ` : ''}${nameOf(s, f.uploadedBy)}${f.at ? `, ${fmtAgo(f.at)}` : ''}</small>
       <button class="btn icon ghost" onClick=${() => remove(f.id)} aria-label=${`Remove ${f.name} from this task`} title="Remove from this task (stays in Drive)"><${Icon} name="x" size=${15} /></button>
     </div>`)}</div>`}
     <div class="row" style="margin-top:8px">
-      <button class="btn secondary" onClick=${upload} disabled=${!canUpload || busy}><${Icon} name="upload" size=${16} />${busy ? 'Opening Drive…' : demo ? 'Upload (demo)' : 'Upload to Drive'}</button>
+      <button class="btn secondary" onClick=${upload} disabled=${!canUpload || busy === 'task'}><${Icon} name="upload" size=${16} />${busy === 'task' ? 'Opening Drive…' : demo ? 'Upload (demo)' : 'Upload to Drive'}</button>
       <button class="btn ghost" onClick=${() => setLinkOpen(!linkOpen)}><${Icon} name="link" size=${16} />Add a Drive link</button>
     </div>
     ${!canUpload && html`<p class="hint" style="margin-top:6px">${!driveConfigured()
       ? 'Drive uploads aren’t switched on yet (see SETUP.md). Upload in Drive, then add the link here.'
       : `No Drive folder is set for ${project?.name ?? 'this project'} yet. An admin can add one on the project page.`}</p>`}
-    ${waiting && html`<p class="hint" style="margin-top:6px">${folderOwnerName(s, project)} hasn’t shared ${project.name}’s Drive folder with you yet, so uploading may not work until they do. They’ll see a reminder in the portal.</p>`}
+    ${waiting && html`<p class="hint" style="margin-top:6px">${folderOwnerName(s, project)} hasn’t shared ${project.name}’s ${task.team} folder with you yet, so uploading may not work until they do. They’ll see a reminder in the portal.</p>`}
     ${linkOpen && html`<form class="row" style="margin-top:8px" onSubmit=${addLink}>
       <input class="input" style="flex:1 1 140px" placeholder="File name" value=${link.name} onInput=${(e) => setLink({ ...link, name: e.target.value })} aria-label="File name" />
       <input class="input" style="flex:2 1 220px" placeholder="https://drive.google.com/…" value=${link.url} onInput=${(e) => setLink({ ...link, url: e.target.value })} aria-label="Drive link" />

@@ -1,11 +1,11 @@
 // Task actions shared by every view, so closing work behaves the same everywhere:
-// - a task that requires a file can't close until one is attached;
+// - a task that requires a file can't close until one is attached, and neither can a checklist item;
 // - closing a task with open subtasks asks first (the subtasks stay open);
 // - closing a subtask, or a task without subtasks, offers to log time (optional, can be turned off).
 import { api, getState } from './store.js';
 import { settingsOf } from './lib/constants.js';
 import { rid } from './lib/util.js';
-import { needsFile } from './selectors.js';
+import { needsFile, subNeedsFile } from './selectors.js';
 import { confirmDialog, timeDialog, toast, toastError } from './ui/overlays.js';
 
 const me = () => getState().me;
@@ -55,6 +55,10 @@ export async function closeTask(task) {
 export async function toggleSubtask(task, subId) {
   const sub = (task.subtasks ?? []).find((s) => s.id === subId);
   if (!sub) return;
+  if (!sub.done && subNeedsFile(task, subId)) {
+    toast(`“${sub.title}” needs a file before it can be checked off. Open the task and use “Add file” on that item.`, 'error');
+    return;
+  }
   let timeLogs = task.timeLogs ?? [];
   if (!sub.done) {
     const r = await askTime(`“${sub.title}”`);

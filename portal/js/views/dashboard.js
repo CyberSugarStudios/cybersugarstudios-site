@@ -7,7 +7,7 @@ import { teamInfo, isOpen, statusLabel, TEAMS, projectStatusLabel } from '../lib
 import { today, addDays, startOfWeek, dueText, fmt, fmtFull, fmtAgo, diffDays } from '../lib/dates.js';
 import { storageGet, storageSet, firstName, cx } from '../lib/util.js';
 import {
-  visibleTasks, visibleUsers, workProjects, userOf, nameOf, isMine, mySubtasks, isUnassigned, isOverdue, needsFile,
+  visibleTasks, visibleUsers, workProjects, userOf, nameOf, isMine, mySubtasks, isUnassigned, isOverdue, owesFile, rolesOn,
   sortTasks, teamFolder, subtaskProgress, isMember, allProjectsSorted,
 } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
@@ -52,15 +52,18 @@ function RoleDashboard({ s, v, role }) {
   const queue = sortTasks(live.filter((t) => isOpen(t) && isUnassigned(t)), 'due');
   const dueWeek = mine.filter((t) => t.dueDate && t.dueDate >= now && t.dueDate <= weekEnd);
   const overdue = mine.filter((t) => isOverdue(t, now));
-  const teammates = visibleUsers(s, v).filter((u) => u.status === 'active' && (u.teams ?? []).includes(role));
+  // Teammates in this role: people with it on the viewer's projects (or as their usual role).
+  const roleProjects = projects.filter((p) => v.rolesOn(p).includes(role));
+  const teammates = visibleUsers(s, v).filter((u) => u.status === 'active'
+    && (roleProjects.some((p) => (p.members ?? []).includes(u.uid) && rolesOn(p, u).includes(role)) || (u.teams ?? []).includes(role)));
 
   const widgets = {
-    files: () => html`<${Card} title=${`${cap(info.deliverable)} to deliver`} count=${mine.filter(needsFile).length}>
-      ${mine.filter(needsFile).length ? html`<div class="mini">${mine.filter(needsFile).map((t) => html`<${MiniTask} key=${t.id} s=${s} t=${t} extra=${html`<span class="chip need">Needs file</span>`} />`)}</div>`
+    files: () => html`<${Card} title=${`${cap(info.deliverable)} to deliver`} count=${mine.filter(owesFile).length}>
+      ${mine.filter(owesFile).length ? html`<div class="mini">${mine.filter(owesFile).map((t) => html`<${MiniTask} key=${t.id} s=${s} t=${t} extra=${html`<span class="chip need">Needs file</span>`} />`)}</div>`
         : html`<${Empty} title="Nothing waiting on a file">Tasks that need ${info.deliverable} in Drive before they can close show up here.</${Empty}>`}
     </${Card}>`,
     folders: () => {
-      const links = projects.map((p) => ({ p, url: teamFolder(p, role) })).filter((x) => x.url);
+      const links = roleProjects.map((p) => ({ p, url: teamFolder(p, role) })).filter((x) => x.url);
       return html`<${Card} title=${`${role} Drive folders`}>
         ${links.length ? html`<div class="folder-links">${links.map(({ p, url }) => html`<a key=${p.id} href=${url} target="_blank" rel="noopener">
           <${Icon} name="drive" />${p.name}<span class="grow" /><${Icon} name="external" size=${14} /></a>`)}</div>`
@@ -197,7 +200,7 @@ function MyTask({ s, v, t }) {
           onClick=${(e) => { e.preventDefault(); e.stopPropagation(); closeTask(t); }} />`}
     <a class="t" href=${href} onClick=${(e) => e.stopPropagation()}><b>${onlySubs && subs.length ? `${subs.map((x) => x.title).join(', ')}` : t.title}</b>
       <small>${onlySubs ? `Checklist on “${t.title}” · ` : ''}${s.projects[t.projectId]?.name ?? ''}${total ? ` · ${done}/${total} checklist` : ''}${t.primaryAssignee === v.uid && (t.assigneeIds ?? []).length > 1 ? ' · You’re primary' : ''}</small></a>
-    ${needsFile(t) && html`<span class="chip need">Needs file</span>`}
+    ${owesFile(t) && html`<span class="chip need">Needs file</span>`}
     <${StatusChip} status=${t.status} />
     <span class="when"><${Due} task=${t} /></span>
   </div>`;

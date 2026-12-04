@@ -1,25 +1,40 @@
-// Projects: every project with its description, timeline, and files. Anyone can join a project's team;
-// admins create, edit, and delete projects.
+// Projects: every project with its charter, timeline, links, and files. Anyone can join a project's team;
+// admins create, edit, reorder, and delete projects, and set each person's roles on them.
 import { html, useState, useEffect } from '../../vendor/preact-htm.js';
 import { api } from '../store.js';
-import { PROJECT_STATUSES, TEAMS, TEAM_IDS, projectStatusLabel, isOpen, teamInfo } from '../lib/constants.js';
+import { PROJECT_STATUSES, TEAMS, TEAM_IDS, projectStatusLabel, isOpen, teamInfo, inTeamOrder } from '../lib/constants.js';
 import { today, fmtFull, diffDays } from '../lib/dates.js';
-import { rid, safeUrl, driveId, cx } from '../lib/util.js';
-import { allProjectsSorted, visibleTasks, userOf, nameOf, isMember, isLive } from '../selectors.js';
+import { rid, safeUrl, driveId, cx, andList, firstName } from '../lib/util.js';
+import { allProjectsSorted, visibleTasks, userOf, nameOf, isMember, isLive, rolesOn, projectPeople } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Progress, Empty, Seg, Switch, go } from '../ui/components.js';
 import { Modal, toast, toastError, confirmDialog } from '../ui/overlays.js';
 import { ProjectsTimeline } from './gantt.js';
 import { preloadDrive } from '../drive.js';
 import {
-  autoDriveAvailable, connectDrive, setUpProjectDrive, updateProjectDrive, accessChanges, isPortalFolder, waitingForAccess, describeFailures, folderOwnerName,
+  autoDriveAvailable, connectDrive, setUpProjectDrive, updateProjectDrive, accessChanges, pendingCount, isPortalFolder,
+  waitingForAccess, opensWholeFolder, describeFailures, folderOwnerName,
 } from '../driveProjects.js';
 
 const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
+const CHARTER = [
+  { key: 'audience', label: 'Target audience', hint: 'Who it’s for' },
+  { key: 'genre', label: 'Genre', hint: 'e.g. Cozy puzzle, deck-builder' },
+  { key: 'platform', label: 'Platform', hint: 'e.g. PC and Switch, print and play' },
+  { key: 'budget', label: 'Budget', hint: 'e.g. $5,000' },
+];
+const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const sameRoles = (a, b) => a.length === b.length && a.every((r) => b.includes(r));
+
+/** Every project tag: the studio's list (Admin → Project tags), plus any still on a project. */
+export const projectTags = (s) => [...new Set([...(s.config.projectTags ?? []), ...Object.values(s.projects).flatMap((p) => p.tags ?? [])])];
+const leadOf = (s, p) => (p.lead && (p.members ?? []).includes(p.lead) ? userOf(s, p.lead) : null);
 
 export function ProjectsView({ s, v, route }) {
   const [filter, setFilter] = useState('live');
+  const [tag, setTag] = useState('');
   const [editing, setEditing] = useState(null);       // project, or {} for a new one
+  const [reordering, setReordering] = useState(false);
   if (route.parts[1]) {
     const p = s.projects[route.parts[1]];
     return html`${p ? html`<${ProjectDetail} s=${s} v=${v} p=${p} onEdit=${() => setEditing(p)} />`
@@ -27,8 +42,12 @@ export function ProjectsView({ s, v, route }) {
       ${editing && html`<${ProjectEditor} s=${s} p=${editing} onClose=${() => setEditing(null)} />`}`;
   }
   const all = allProjectsSorted(s);
-  const shown = all.filter((p) => (filter === 'live' ? isLive(p) : filter === 'done' ? !isLive(p) : true));
   const admin = v.isAdmin && !v.viewingAs;
+  if (reordering && admin) return html`<div class="page"><${ProjectReorder} projects=${all} onDone=${() => setReordering(false)} /></div>`;
+  const tags = projectTags(s).filter((t) => all.some((p) => (p.tags ?? []).includes(t)));
+  const activeTag = tags.includes(tag) ? tag : '';
+  const shown = all.filter((p) => (filter === 'live' ? isLive(p) : filter === 'done' ? !isLive(p) : true)
+    && (!activeTag || (p.tags ?? []).includes(activeTag)));
   const progressOf = (p) => {
     const ts = visibleTasks(s, v).filter((t) => t.projectId === p.id);
     return ts.length ? ts.filter((t) => t.status === 'done').length / ts.length : 0;
@@ -38,14 +57,19 @@ export function ProjectsView({ s, v, route }) {
       <div><h1>Projects</h1><p>What the studio is working on. Join a project’s team to see your role’s tasks for it.</p></div>
       <div class="actions">
         <${Seg} label="Show projects" value=${filter} onChange=${setFilter} options=${[{ id: 'live', label: 'Active' }, { id: 'done', label: 'Finished' }, { id: 'all', label: 'All' }]} />
+        ${admin && all.length > 1 && html`<button class="btn secondary" onClick=${() => setReordering(true)}><${Icon} name="list" size=${16} />Reorder</button>`}
         ${admin && html`<button class="btn primary" onClick=${() => setEditing({})}><${Icon} name="plus" />New project</button>`}
       </div>
     </div>
+    ${tags.length > 0 && html`<div class="tag-filter" role="group" aria-label="Show projects tagged">
+      <button class=${cx('chip tag pick', !activeTag && 'on')} aria-pressed=${!activeTag} onClick=${() => setTag('')}>All tags</button>
+      ${tags.map((t) => html`<button key=${t} class=${cx('chip tag pick', activeTag === t && 'on')} aria-pressed=${activeTag === t}
+        onClick=${() => setTag(activeTag === t ? '' : t)}><${Icon} name="tag" size=${12} />${t}</button>`)}</div>`}
     ${shown.length ? html`
       <div class="proj-grid">${shown.map((p) => html`<${ProjectCard} key=${p.id} s=${s} v=${v} p=${p} progress=${progressOf(p)} />`)}</div>
       <h2 style="margin:28px 0 12px;font-size:1.2rem">Timeline</h2>
       <${ProjectsTimeline} s=${s} projects=${shown} progressOf=${progressOf} />`
-      : html`<div class="card"><${Empty} title=${filter === 'live' ? 'No active projects' : 'No projects here'}>${admin ? 'Create one with “New project.”' : ''}</${Empty}></div>`}
+      : html`<div class="card"><${Empty} title=${activeTag ? `No ${filter === 'live' ? 'active ' : filter === 'done' ? 'finished ' : ''}projects tagged ${activeTag}` : filter === 'live' ? 'No active projects' : 'No projects here'}>${admin && !activeTag ? 'Create one with “New project.”' : ''}</${Empty}></div>`}
     ${editing && html`<${ProjectEditor} s=${s} p=${editing} onClose=${() => setEditing(null)} />`}
   </div>`;
 }
@@ -63,26 +87,33 @@ function JoinButton({ s, v, p, size = '' }) {
     setBusy(true);
     try {
       await (member ? api().leaveProject(p.id) : api().joinProject(p.id));
-      toast(member ? `You left ${p.name}.` : `You joined ${p.name}. Its ${v.teams.join(' and ')} tasks are now in Tasks.`);
+      const roles = rolesOn(p, s.me);
+      toast(member ? `You left ${p.name}.` : roles.length ? `You joined ${p.name}. Its ${andList(roles)} tasks are now in Tasks.`
+        : `You joined ${p.name}. An admin will give you a role on it.`);
     } catch (e) { toastError(e); } finally { setBusy(false); }
   };
   return html`<button class=${cx('btn', size, member ? 'ghost' : 'primary')} onClick=${act} disabled=${busy}>
     ${member ? 'Leave project' : html`<${Icon} name="plus" size=${16} />Join the team`}</button>`;
 }
 
+const TagChips = ({ tags }) => (tags ?? []).map((t) => html`<span key=${t} class="chip tag"><${Icon} name="tag" size=${11} />${t}</span>`);
+
 function ProjectCard({ s, v, p, progress }) {
-  const known = (p.members ?? []).map((u) => userOf(s, u)).filter(Boolean);
+  const people = projectPeople(s, p);
+  const lead = leadOf(s, p);
   const member = isMember(v, p) && !v.allProjects;
   return html`<article class="proj">
-    <div class="row" style="justify-content:space-between"><span class=${`pstatus ${p.status}`}>${projectStatusLabel(p.status)}</span>
+    <div class="row" style="justify-content:space-between;align-items:flex-start">
+      <span class="row" style="gap:6px;flex-wrap:wrap"><span class=${`pstatus ${p.status}`}>${projectStatusLabel(p.status)}</span><${TagChips} tags=${p.tags} /></span>
       ${member && html`<span class="chip team"><${Icon} name="check" size=${12} />You’re on it</span>`}</div>
     <h3><a href=${`#/projects/${encodeURIComponent(p.id)}`}>${p.name}</a></h3>
     ${p.description && html`<p class="desc">${p.description}</p>`}
     ${(p.startDate || p.endDate) && html`<div class="when"><${Icon} name="calendar" size=${15} />${p.startDate ? fmtFull(p.startDate) : '?'} to ${p.endDate ? fmtFull(p.endDate) : '?'}</div>`}
+    ${lead && html`<div class="when"><${Icon} name="star" size=${15} />Lead: ${lead.name}</div>`}
     ${(isMember(v, p)) && html`<div><${Progress} value=${Math.round(progress * 100)} total=${100} label="Your role’s tasks done" /><small class="muted">${Math.round(progress * 100)}% of ${v.isAdmin ? 'all' : 'your role’s'} tasks done</small></div>`}
     <div class="foot">
       <span class="row" style="gap:8px">
-        <span class="avatars">${known.slice(0, 6).map((u) => html`<${Avatar} key=${u.uid} user=${u} size=${26} />`)}</span>
+        <span class="avatars">${people.slice(0, 6).map((u) => html`<${Avatar} key=${u.uid} user=${u} size=${26} primary=${u.uid === p.lead} title=${u.uid === p.lead ? `${u.name} (lead)` : u.name} />`)}</span>
         <small class="muted">${(p.members ?? []).length} ${(p.members ?? []).length === 1 ? 'person' : 'people'}</small>
       </span>
       <span class="row" style="gap:6px">
@@ -96,11 +127,21 @@ function ProjectCard({ s, v, p, progress }) {
 function ProjectDetail({ s, v, p, onEdit }) {
   const now = today();
   const admin = v.isAdmin && !v.viewingAs;
+  const member = isMember(v, p);
   const tasks = visibleTasks(s, v).filter((t) => t.projectId === p.id);
-  const members = (p.members ?? []).map((u) => userOf(s, u)).filter(Boolean);
-  const unknown = (p.members ?? []).length - members.length;
+  const people = projectPeople(s, p);
+  const lead = leadOf(s, p);
+  const unknown = (p.members ?? []).length - people.length;
   const ms = [...(p.milestones ?? [])].sort((a, b) => a.date.localeCompare(b.date));
-  const folders = TEAMS.map((t) => ({ team: t.id, url: (p.teamFolders ?? {})[t.id] })).filter((f) => f.url);
+  // Portal-made folders are shared by role: admins get the whole folder, members only their roles' folders.
+  const portal = isPortalFolder(p);
+  const whole = v.viewingAs ? !portal : opensWholeFolder(p, v);
+  const myRoles = v.viewingAs ? [v.viewingAs] : rolesOn(p, s.me);
+  const folders = TEAMS.map((t) => ({ team: t.id, url: (p.teamFolders ?? {})[t.id] }))
+    .filter((f) => f.url && (whole || (member && myRoles.includes(f.team))));
+  const mainFolder = p.driveFolderUrl && whole;
+  const charter = CHARTER.filter((c) => p[c.key]);
+  const links = p.links ?? [];
   const left = p.endDate ? diffDays(p.endDate, now) : null;
   const del = async () => {
     const n = Object.values(s.tasks).filter((t) => t.projectId === p.id).length;
@@ -113,11 +154,11 @@ function ProjectDetail({ s, v, p, onEdit }) {
     <p style="margin-bottom:10px"><a href="#/projects" class="row" style="gap:4px;display:inline-flex"><${Icon} name="left" size=${16} />All projects</a></p>
     <div class="page-head">
       <div>
-        <div class="row" style="gap:10px"><h1>${p.name}</h1><span class=${`pstatus ${p.status}`}>${projectStatusLabel(p.status)}</span></div>
+        <div class="row" style="gap:10px;flex-wrap:wrap"><h1>${p.name}</h1><span class=${`pstatus ${p.status}`}>${projectStatusLabel(p.status)}</span><${TagChips} tags=${p.tags} /></div>
         <p>${p.startDate ? fmtFull(p.startDate) : 'No start date'} to ${p.endDate ? fmtFull(p.endDate) : 'no end date'}${left != null && isLive(p) ? ` · ${left >= 0 ? `${left} days left` : `${-left} days past the end date`}` : ''}</p>
       </div>
       <div class="actions">
-        ${isMember(v, p) && html`<a class="btn secondary" href=${`#/tasks/${encodeURIComponent(p.id)}`}><${Icon} name="tasks" size=${16} />Tasks</a>
+        ${member && html`<a class="btn secondary" href=${`#/tasks/${encodeURIComponent(p.id)}`}><${Icon} name="tasks" size=${16} />Tasks</a>
           <a class="btn secondary" href=${`#/tasks/${encodeURIComponent(p.id)}/gantt`}><${Icon} name="gantt" size=${16} />Gantt</a>`}
         <${JoinButton} s=${s} v=${v} p=${p} />
         ${admin && html`<button class="btn secondary" onClick=${onEdit}><${Icon} name="edit" size=${16} />Edit</button>
@@ -126,32 +167,44 @@ function ProjectDetail({ s, v, p, onEdit }) {
     </div>
     <div class="grid dash">
       <div class="stack">
-        <section class="card"><h2>About</h2>${p.description ? html`<p style="white-space:pre-wrap">${p.description}</p>` : html`<p class="muted">No description yet.</p>`}</section>
+        <section class="card"><h2>Project charter</h2>
+          ${p.description ? html`<p style="white-space:pre-wrap">${p.description}</p>` : html`<p class="muted">No description yet.${admin ? ' Add one with Edit.' : ''}</p>`}
+          ${charter.length > 0 && html`<dl class="charter">${charter.map((c) => html`<div key=${c.key}><dt>${c.label}</dt><dd>${p[c.key]}</dd></div>`)}</dl>`}
+        </section>
         <section class="card"><h2>Timeline</h2>
           ${ms.length ? html`<div class="milestones">${ms.map((m) => html`<div class="milestone" key=${m.id}>
             <span class="dia" style=${m.date < now ? 'background:var(--line-strong)' : ''} /><span class="grow"><b>${m.name}</b></span>
             <span class=${cx('nowrap', m.date < now ? 'faint' : 'muted')}>${fmtFull(m.date)}${m.date >= now ? ` · ${inDays(diffDays(m.date, now))}` : ''}</span></div>`)}</div>`
             : html`<p class="muted">No milestones yet.</p>`}
-          ${isMember(v, p) && tasks.length > 0 && html`<div style="margin-top:16px"><${TeamProgress} tasks=${tasks} /></div>`}
+          ${member && tasks.length > 0 && html`<div style="margin-top:16px"><${TeamProgress} tasks=${tasks} /></div>`}
         </section>
       </div>
       <div class="stack">
+        ${(links.length > 0 || admin) && html`<section class="card"><h2>Game links</h2>
+          ${links.length ? html`<div class="linklist">${links.map((l) => html`<a key=${l.id} href=${l.url} target="_blank" rel="noopener">
+            <${Icon} name="external" />${l.title}<small class="muted host">${hostOf(l.url)}</small></a>`)}</div>`
+            : html`<p class="muted">No links yet. Add store pages, demos, and builds with Edit.</p>`}
+        </section>`}
         <section class="card"><h2>Project files</h2>
           <div class="linklist">
-            ${p.driveFolderUrl && html`<a href=${p.driveFolderUrl} target="_blank" rel="noopener"><${Icon} name="drive" />Project Drive folder</a>`}
+            ${mainFolder && html`<a href=${p.driveFolderUrl} target="_blank" rel="noopener"><${Icon} name="drive" />Project Drive folder</a>`}
             ${(p.files ?? []).map((f) => html`<a key=${f.id} href=${f.url} target="_blank" rel="noopener"><${Icon} name="link" />${f.name}</a>`)}
-            ${!p.driveFolderUrl && !(p.files ?? []).length && html`<p class="muted">No files linked yet.${admin && !autoDriveAvailable() ? ' Add them with Edit.' : ''}</p>`}
+            ${!mainFolder && !(p.files ?? []).length && !folders.length && html`<p class="muted">No files linked yet.${admin && !autoDriveAvailable() ? ' Add them with Edit.' : ''}</p>`}
           </div>
           <${DriveStatus} s=${s} v=${v} p=${p} admin=${admin} />
-          ${folders.length > 0 && html`<h3 class="label" style="margin:16px 0 8px">Team folders</h3>
+          ${folders.length > 0 && html`<h3 class="label" style="margin:16px 0 8px">${whole ? 'Team folders' : folders.length === 1 ? 'Your role’s folder' : 'Your roles’ folders'}</h3>
             <div class="linklist">${folders.map((f) => html`<a key=${f.team} href=${f.url} target="_blank" rel="noopener"><${Icon} name=${teamInfo(f.team).icon} />${f.team}</a>`)}</div>`}
         </section>
         <section class="card"><h2>Team <span class="count">${(p.members ?? []).length}</span></h2>
-          ${members.length ? html`<div class="stack" style="gap:12px">${TEAMS.map((t) => {
-            const list = members.filter((u) => (u.teams ?? []).includes(t.id));
-            return list.length ? html`<div class="member-group" key=${t.id}><h4><${Icon} name=${t.icon} size=${14} />${t.id}</h4>
-              ${list.map((u) => html`<div class="row" key=${u.uid} style="gap:8px"><${Avatar} user=${u} size=${24} />${u.name}</div>`)}</div>` : null;
-          })}</div>` : html`<p class="muted">Nobody has joined yet.</p>`}
+          ${people.length ? html`<div class="people-list">${people.map((u) => {
+            const isLead = u.uid === p.lead;
+            const roles = rolesOn(p, u);
+            return html`<div class=${cx('person', isLead && 'lead')} key=${u.uid}><${Avatar} user=${u} size=${32} primary=${isLead} />
+              <div class="grow"><div class="row" style="gap:6px;flex-wrap:wrap"><b>${u.name}</b>${isLead && html`<span class="chip lead"><${Icon} name="star" size=${11} />Lead</span>`}</div>
+                <small class="muted">${roles.join(', ') || 'No role yet'}</small></div></div>`;
+          })}</div>
+          ${lead && html`<p class="hint" style="margin-top:10px">Questions about ${p.name}? Start with ${firstName(lead.name)}, the project lead.</p>`}`
+          : html`<p class="muted">Nobody has joined yet.</p>`}
           ${unknown > 0 && html`<p class="hint" style="margin-top:10px">Plus ${unknown} ${unknown === 1 ? 'person' : 'people'} from other teams.</p>`}
         </section>
       </div>
@@ -177,18 +230,17 @@ function DriveStatus({ s, v, p, admin }) {
     };
     return html`<div style="margin-top:12px"><button class="btn secondary" onClick=${make} disabled=${busy}>
       <${Icon} name="drive" size=${16} />${busy ? 'Creating folders…' : 'Create Drive folders'}</button>
-      <p class="hint" style="margin-top:6px">Makes a folder for this project in your Google Drive, with a subfolder for each team, and shares it with the project’s members.</p></div>`;
+      <p class="hint" style="margin-top:6px">Makes a folder for this project in your Google Drive, with a subfolder for each role. Each member gets their roles’ folders, and admins get the whole folder.</p></div>`;
   }
   if (!isPortalFolder(p)) return null;
   const owner = p.driveOwner === v.uid;
-  if (waitingForAccess(p, v.uid) && isMember(v, p) && !v.allProjects) {
-    return html`<p class="hint" style="margin-top:10px">${folderOwnerName(s, p)} hasn’t shared this folder with you yet. They’ll see a reminder in the portal.</p>`;
+  if (!v.allProjects && isMember(v, p) && waitingForAccess(p, v.uid, rolesOn(p, s.me))) {
+    return html`<p class="hint" style="margin-top:10px">${folderOwnerName(s, p)} hasn’t shared your role’s folder with you yet. They’ll see a reminder in the portal.</p>`;
   }
   if (!admin) return null;
-  const { add, remove } = accessChanges(p, s);
-  const behind = add.length + remove.length;
+  const behind = pendingCount(accessChanges(p, s));
   return html`<p class="hint" style="margin-top:10px">${owner
-    ? `In your Google Drive, shared with the project’s members and admins.${behind ? ` ${behind} ${behind === 1 ? 'change' : 'changes'} to sharing waiting.` : ''}`
+    ? `In your Google Drive. Admins have the whole folder, and each member has their roles’ folders.${behind ? ` Sharing for ${behind} ${behind === 1 ? 'person is' : 'people is'} waiting.` : ''}`
     : `In ${nameOf(s, p.driveOwner)}’s Google Drive. Sharing updates when they use the portal.`}</p>`;
 }
 
@@ -203,36 +255,133 @@ function TeamProgress({ tasks }) {
       <span class="muted" style="text-align:right">${r.done}/${r.total}</span></div>`)}</div>`;
 }
 
+// Admins set the order everyone sees projects in. Finished projects always come after active ones, so
+// each group is ordered on its own. Drag a row by its handle, or use the arrows (phones and keyboards).
+function ProjectReorder({ projects, onDone }) {
+  const [lists, setLists] = useState(() => ({ live: projects.filter(isLive), done: projects.filter((p) => !isLive(p)) }));
+  const [drag, setDrag] = useState(null);             // { key, id } while dragging
+  const [busy, setBusy] = useState(false);
+  const move = (key, from, to) => setLists((l) => {
+    const xs = [...l[key]];
+    const [x] = xs.splice(from, 1);
+    xs.splice(to, 0, x);
+    return { ...l, [key]: xs };
+  });
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api().reorderProjects([...lists.live, ...lists.done].map((p) => p.id));
+      toast('Project order saved. Everyone sees projects in this order.');
+      onDone();
+    } catch (e) { toastError(e, 'The order wasn’t saved'); setBusy(false); }
+  };
+  const group = (key, title) => lists[key].length > 0 && html`<section class="card"><h2>${title}</h2>
+    <ol class="reorder">${lists[key].map((p, i) => html`<li key=${p.id} draggable="true" class=${cx(drag?.id === p.id && 'dragging')}
+      onDragStart=${(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); setDrag({ key, id: p.id }); }}
+      onDragOver=${(e) => {
+        if (drag?.key !== key) return;
+        e.preventDefault();
+        const from = lists[key].findIndex((x) => x.id === drag.id);
+        if (from !== i) move(key, from, i);
+      }}
+      onDrop=${(e) => e.preventDefault()} onDragEnd=${() => setDrag(null)}>
+      <span class="grip" aria-hidden="true"><${Icon} name="grip" size=${18} /></span>
+      <span class="num">${i + 1}</span>
+      <span class="grow name"><b>${p.name}</b><span class=${`pstatus ${p.status}`}>${projectStatusLabel(p.status)}</span></span>
+      <button type="button" class="btn icon ghost" disabled=${i === 0} onClick=${() => move(key, i, i - 1)} aria-label=${`Move ${p.name} up`}><${Icon} name="up" size=${16} /></button>
+      <button type="button" class="btn icon ghost" disabled=${i === lists[key].length - 1} onClick=${() => move(key, i, i + 1)} aria-label=${`Move ${p.name} down`}><${Icon} name="down" size=${16} /></button>
+    </li>`)}</ol></section>`;
+  return html`<div class="page-head">
+      <div><h1>Reorder projects</h1><p>Drag projects, or use the arrows, to set the order everyone sees them in across the portal. Finished projects always come after active ones.</p></div>
+      <div class="actions"><button class="btn ghost" onClick=${onDone} disabled=${busy}>Cancel</button>
+        <button class="btn primary" onClick=${save} disabled=${busy}>${busy ? 'Saving…' : 'Save order'}</button></div>
+    </div>
+    <div class="stack">${group('live', 'Active')}${group('done', 'Finished')}</div>`;
+}
+
 function ProjectEditor({ s, p, onClose }) {
   const isNew = !p.id;
   const auto = autoDriveAvailable();
   const portalFolder = isPortalFolder(p);
+  const knownTags = s.config.projectTags ?? [];
   const [d, setD] = useState(() => ({
     name: p.name ?? '', description: p.description ?? '', status: p.status ?? 'planning', startDate: p.startDate ?? '', endDate: p.endDate ?? '',
+    ...Object.fromEntries(CHARTER.map((c) => [c.key, p[c.key] ?? ''])),
+    tags: [...(p.tags ?? [])],
     driveFolderUrl: p.driveFolderUrl ?? '', teamFolders: { ...(p.teamFolders ?? {}) },
-    milestones: (p.milestones ?? []).map((m) => ({ ...m })), files: (p.files ?? []).map((f) => ({ ...f })), members: [...(p.members ?? [])],
+    milestones: (p.milestones ?? []).map((m) => ({ ...m })), files: (p.files ?? []).map((f) => ({ ...f })),
+    links: (p.links ?? []).map((l) => ({ ...l })),
+    members: [...(p.members ?? [])],
+    // Each member's roles here: what an admin set before, or else their usual roles.
+    roles: Object.fromEntries((p.members ?? []).map((uid) => [uid, [...rolesOn(p, s.users[uid])]])),
+    lead: p.lead ?? null,
   }));
   // New projects get portal-made Drive folders unless this is turned off. Pasted links are the fallback.
   const [makeFolder, setMakeFolder] = useState(isNew && auto);
   const [manualLinks, setManualLinks] = useState(!portalFolder && !(isNew && auto));
+  const [newTag, setNewTag] = useState('');
   const [busy, setBusy] = useState('');
   const set = (patch) => setD((x) => ({ ...x, ...patch }));
-  const people = Object.values(s.users).filter((u) => u.status === 'active').sort((a, b) => a.name.localeCompare(b.name));
+  const byName = (a, b) => (a.name ?? '').localeCompare(b.name ?? '');
+  const memberRows = d.members.map((uid) => s.users[uid]).filter(Boolean).sort(byName);
+  const addable = Object.values(s.users).filter((u) => u.status === 'active' && !d.members.includes(u.uid)).sort(byName);
+  const allTags = [...new Set([...knownTags, ...(p.tags ?? []), ...d.tags])];
   useEffect(() => { if (auto) preloadDrive(); }, []);
+
+  const addMember = (uid) => {
+    const u = s.users[uid];
+    if (!u) return;
+    setD((x) => ({ ...x, members: [...x.members, uid], roles: { ...x.roles, [uid]: [...(u.teams ?? [])] } }));
+  };
+  const removeMember = (uid) => setD((x) => {
+    const roles = { ...x.roles };
+    delete roles[uid];
+    return { ...x, members: x.members.filter((m) => m !== uid), roles, lead: x.lead === uid ? null : x.lead };
+  });
+  const toggleRole = (uid, role) => setD((x) => {
+    const have = x.roles[uid] ?? [];
+    return { ...x, roles: { ...x.roles, [uid]: have.includes(role) ? have.filter((r) => r !== role) : inTeamOrder([...have, role]) } };
+  });
+  const toggleTag = (t) => set({ tags: d.tags.includes(t) ? d.tags.filter((x) => x !== t) : [...d.tags, t] });
+  const addTag = () => {
+    const name = newTag.trim().replace(/\s+/g, ' ').slice(0, 30);
+    if (!name) return;
+    const existing = allTags.find((t) => t.toLowerCase() === name.toLowerCase());
+    const t = existing ?? name;
+    if (!d.tags.includes(t)) set({ tags: [...d.tags, t] });
+    setNewTag('');
+  };
 
   const save = (e) => {
     e.preventDefault();
     if (!d.name.trim()) { toast('Give the project a name.', 'error'); return; }
     if (d.startDate && d.endDate && d.endDate < d.startDate) { toast('The end date is before the start date.', 'error'); return; }
-    const links = manualLinks ? [d.driveFolderUrl, ...Object.values(d.teamFolders)] : [];
-    const badLink = [...links, ...d.files.map((f) => f.url)].find((u) => u && !safeUrl(u));
+    const folderLinks = manualLinks ? [d.driveFolderUrl, ...Object.values(d.teamFolders)] : [];
+    const badLink = [...folderLinks, ...d.files.map((f) => f.url), ...d.links.map((l) => l.url)].find((u) => u && u.trim() && !safeUrl(u));
     if (badLink) { toast(`“${badLink}” isn’t a full link. Links start with https://`, 'error'); return; }
+    const roleless = memberRows.filter((u) => !(d.roles[u.uid] ?? []).length);
+    if (roleless.length) { toast(`Give ${andList(roleless.map((u) => u.name))} at least one role on this project.`, 'error'); return; }
+    // Roles are saved only where they differ from a person's usual roles, so changing someone's usual
+    // roles (Admin → People) carries through to every project where nobody set them differently.
+    const roles = {};
+    for (const uid of d.members) {
+      const u = s.users[uid];
+      const r = u ? inTeamOrder(d.roles[uid] ?? []) : p.roles?.[uid];
+      if (r && !(u && sameRoles(r, u.teams ?? []))) roles[uid] = r;
+    }
     const data = {
       name: d.name.trim(), description: d.description.trim(), status: d.status, startDate: d.startDate || null, endDate: d.endDate || null,
+      ...Object.fromEntries(CHARTER.map((c) => [c.key, d[c.key].trim()])),
+      tags: d.tags,
       milestones: d.milestones.filter((m) => m.name.trim() && m.date).map((m) => ({ id: m.id, name: m.name.trim(), date: m.date })),
       files: d.files.filter((f) => f.url.trim()).map((f) => ({ id: f.id, name: f.name.trim() || 'File', url: f.url.trim() })),
-      members: d.members,
+      links: d.links.filter((l) => l.url.trim()).map((l) => ({ id: l.id, title: l.title.trim() || hostOf(l.url.trim()) || 'Link', url: safeUrl(l.url) })),
+      members: d.members, roles, lead: d.lead && d.members.includes(d.lead) ? d.lead : null,
     };
+    if (isNew) {
+      const orders = Object.values(s.projects).map((x) => x.order).filter(Number.isFinite);
+      data.order = orders.length ? Math.max(...orders) + 1 : 0;
+    }
     if (manualLinks) {
       Object.assign(data, {
         driveFolderUrl: d.driveFolderUrl.trim(),
@@ -243,7 +392,7 @@ function ProjectEditor({ s, p, onClose }) {
     }
     // Drive changes this save needs. Google's sign-in window must open in this click, before any await.
     const mine = auto && portalFolder && !manualLinks && p.driveOwner === s.me.uid;
-    const sharing = mine && (() => { const c = accessChanges({ ...p, members: data.members }, s); return c.add.length + c.remove.length > 0; })();
+    const sharing = mine && pendingCount(accessChanges({ ...p, members: data.members, roles: data.roles }, s)) > 0;
     const driveWork = isNew ? makeFolder : mine && (data.name !== p.name || sharing);
     const tokP = driveWork ? connectDrive() : null;
     finish(data, tokP);
@@ -256,6 +405,10 @@ function ProjectEditor({ s, p, onClose }) {
       if (isNew) id = await api().createProject(data);
       else await api().updateProject(p.id, data);
     } catch (err) { toastError(err, 'The project wasn’t saved'); setBusy(''); return; }
+    const added = data.tags.filter((t) => !knownTags.includes(t));
+    if (added.length) {
+      try { await api().updateConfig({ projectTags: [...knownTags, ...added] }); } catch (err) { toastError(err, 'The new tag wasn’t added to the tag list'); }
+    }
     let failed = [];
     let driveOk = !!tokP;
     if (tokP) {
@@ -282,6 +435,8 @@ function ProjectEditor({ s, p, onClose }) {
   });
   const ms = listEdit('milestones', { name: '', date: '' });
   const files = listEdit('files', { name: '', url: '' });
+  const links = listEdit('links', { title: '', url: '' });
+  const folderFollows = makeFolder || (portalFolder && !manualLinks);
 
   const pasteLinks = html`
     <label class="field"><span>Project Drive folder</span>
@@ -296,11 +451,11 @@ function ProjectEditor({ s, p, onClose }) {
   if (isNew && auto) {
     driveFields = html`<div class="field"><span>Drive</span>
       <${Switch} checked=${makeFolder} onChange=${(on) => { setMakeFolder(on); setManualLinks(!on); }} title="Create a Drive folder for this project">
-        Makes a folder in your Google Drive with a subfolder for each team, links them here, and shares them with the project’s members. People who join later get access too.</${Switch}></div>
+        Makes a folder in your Google Drive with a subfolder for each role and links them here. Each member gets their roles’ folders, and admins get the whole folder. People who join later get access too.</${Switch}></div>
       ${!makeFolder && pasteLinks}`;
   } else if (portalFolder && !manualLinks) {
     driveFields = html`<div class="field"><span>Drive</span>
-      <div class="callout ok"><${Icon} name="drive" size=${16} /><span>${`The portal made this project’s folders in ${p.driveOwner === s.me.uid ? 'your' : `${nameOf(s, p.driveOwner)}’s`} Google Drive and shares them with its members. `}
+      <div class="callout ok"><${Icon} name="drive" size=${16} /><span>${`The portal made this project’s folders in ${p.driveOwner === s.me.uid ? 'your' : `${nameOf(s, p.driveOwner)}’s`} Google Drive. Each member gets their roles’ folders, and admins get the whole folder. `}
         <a href=${p.driveFolderUrl} target="_blank" rel="noopener">Open the folder</a></span></div>
       <small><button type="button" class="btn sm ghost" style="padding-left:0" onClick=${() => setManualLinks(true)}>Use pasted folder links instead</button></small></div>`;
   } else {
@@ -311,19 +466,61 @@ function ProjectEditor({ s, p, onClose }) {
     <form onSubmit=${save}>
       <div class="modal-body stack">
         <label class="field"><span>Name</span><input class="input" value=${d.name} onInput=${(e) => set({ name: e.target.value })} required autofocus /></label>
-        <label class="field"><span>Description</span><textarea class="input" rows="3" value=${d.description} onInput=${(e) => set({ description: e.target.value })} /></label>
         <div class="grid three">
           <label class="field"><span>Status</span><select class="input" value=${d.status} onChange=${(e) => set({ status: e.target.value })}>
             ${PROJECT_STATUSES.map((st) => html`<option value=${st.id}>${st.label}</option>`)}</select></label>
           <label class="field"><span>Start</span><input class="input" type="date" value=${d.startDate} onChange=${(e) => set({ startDate: e.target.value })} /></label>
           <label class="field"><span>End</span><input class="input" type="date" value=${d.endDate} onChange=${(e) => set({ endDate: e.target.value })} /></label>
         </div>
+        <div class="field"><span>Tags</span>
+          <div class="tag-picks">${allTags.map((t) => html`<button type="button" key=${t} class=${cx('chip tag pick', d.tags.includes(t) && 'on')}
+            aria-pressed=${d.tags.includes(t)} onClick=${() => toggleTag(t)}><${Icon} name=${d.tags.includes(t) ? 'check' : 'tag'} size=${12} />${t}</button>`)}
+            <span class="new-tag"><input class="input" placeholder="New tag" maxlength="30" value=${newTag} aria-label="New tag name"
+              onInput=${(e) => setNewTag(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }} />
+              <button type="button" class="btn sm secondary" onClick=${addTag} disabled=${!newTag.trim()}>Add</button></span></div>
+          <small>New tags join the tag list for every project.</small></div>
+
+        <h3 class="form-section">Charter</h3>
+        <label class="field"><span>Description</span><textarea class="input" rows="3" value=${d.description} onInput=${(e) => set({ description: e.target.value })} /></label>
+        <div class="grid two">${CHARTER.map((c) => html`<label class="field" key=${c.key}><span>${c.label}</span>
+          <input class="input" placeholder=${c.hint} value=${d[c.key]} onInput=${(e) => set({ [c.key]: e.target.value })} /></label>`)}</div>
         <div class="field"><span>Milestones</span><div class="edit-list">
           ${d.milestones.map((m) => html`<div class="row" key=${m.id}>
             <input class="input" placeholder="Milestone" value=${m.name} onInput=${(e) => ms.update(m.id, { name: e.target.value })} aria-label="Milestone name" />
             <input class="input" type="date" style="flex:0 0 170px" value=${m.date} onChange=${(e) => ms.update(m.id, { date: e.target.value })} aria-label="Milestone date" />
             <button type="button" class="btn icon ghost" onClick=${() => ms.remove(m.id)} aria-label="Remove milestone"><${Icon} name="x" size=${16} /></button></div>`)}
           <button type="button" class="btn sm secondary" style="justify-self:start" onClick=${ms.add}><${Icon} name="plus" size=${14} />Add milestone</button></div></div>
+
+        <h3 class="form-section">Team</h3>
+        <div class="field"><span>People and roles</span>
+          <div class="member-rows">${memberRows.map((u) => {
+            const isLead = d.lead === u.uid;
+            const roles = d.roles[u.uid] ?? [];
+            return html`<div class=${cx('member-row', isLead && 'lead')} key=${u.uid}>
+              <div class="who"><${Avatar} user=${u} size=${28} /><b>${u.name}</b>${isLead && html`<span class="chip lead"><${Icon} name="star" size=${11} />Lead</span>`}
+                <span class="grow" />
+                <button type="button" class=${cx('btn icon ghost lead-toggle', isLead && 'on')} aria-pressed=${isLead}
+                  onClick=${() => set({ lead: isLead ? null : u.uid })} title=${isLead ? 'Project lead' : 'Make project lead'}
+                  aria-label=${isLead ? `${u.name} is the project lead` : `Make ${u.name} the project lead`}><${Icon} name="star" size=${16} /></button>
+                <button type="button" class="btn icon ghost" onClick=${() => removeMember(u.uid)} aria-label=${`Remove ${u.name} from the project`}><${Icon} name="x" size=${16} /></button></div>
+              <div class="role-picks" role="group" aria-label=${`${u.name}’s roles on this project`}>${TEAM_IDS.map((t) => html`<button type="button" key=${t}
+                class=${cx('chip tag pick', roles.includes(t) && 'on')} aria-pressed=${roles.includes(t)} onClick=${() => toggleRole(u.uid, t)}>
+                <${Icon} name=${teamInfo(t).icon} size=${12} />${t}</button>`)}</div>
+            </div>`;
+          })}
+          ${!memberRows.length && html`<p class="muted">Nobody is on this project yet.</p>`}</div>
+          ${addable.length > 0 && html`<select class="input add-person" value="" aria-label="Add a person to the project" onChange=${(e) => { addMember(e.target.value); e.target.value = ''; }}>
+            <option value="">Add a person…</option>${addable.map((u) => html`<option key=${u.uid} value=${u.uid}>${u.name}${(u.teams ?? []).length ? ` (${u.teams.join(', ')})` : ''}</option>`)}</select>`}
+          <small>Roles decide which tasks${folderFollows ? ' and Drive folders' : ''} each person gets on this project. They start as each person’s usual roles. The star marks the project lead, who’s listed first so people know who to ask. People can also join or leave on their own, and join with their usual roles.</small></div>
+
+        <h3 class="form-section">Links and files</h3>
+        <div class="field"><span>Game links</span><div class="edit-list">
+          ${d.links.map((l) => html`<div class="row" key=${l.id}>
+            <input class="input" placeholder="Title (e.g. Steam page)" value=${l.title} onInput=${(e) => links.update(l.id, { title: e.target.value })} aria-label="Link title" />
+            <input class="input" style="flex:2" placeholder="https://store.steampowered.com/…" value=${l.url} onInput=${(e) => links.update(l.id, { url: e.target.value })} aria-label="Link" />
+            <button type="button" class="btn icon ghost" onClick=${() => links.remove(l.id)} aria-label="Remove link"><${Icon} name="x" size=${16} /></button></div>`)}
+          <button type="button" class="btn sm secondary" style="justify-self:start" onClick=${links.add}><${Icon} name="plus" size=${14} />Add a link</button></div>
+          <small>Store pages, demos, and builds, such as itch.io, Steam, or Google Play. Everyone can see these.</small></div>
         ${driveFields}
         <div class="field"><span>Project management files</span><div class="edit-list">
           ${d.files.map((f) => html`<div class="row" key=${f.id}>
@@ -331,13 +528,6 @@ function ProjectEditor({ s, p, onClose }) {
             <input class="input" style="flex:2" placeholder="https://docs.google.com/…" value=${f.url} onInput=${(e) => files.update(f.id, { url: e.target.value })} aria-label="File link" />
             <button type="button" class="btn icon ghost" onClick=${() => files.remove(f.id)} aria-label="Remove file"><${Icon} name="x" size=${16} /></button></div>`)}
           <button type="button" class="btn sm secondary" style="justify-self:start" onClick=${files.add}><${Icon} name="plus" size=${14} />Add a file link</button></div></div>
-        <div class="field"><span>Team members</span>
-          <div class="team-picks">${people.map((u) => {
-            const on = d.members.includes(u.uid);
-            return html`<label key=${u.uid} class=${on ? 'on' : ''}><input type="checkbox" checked=${on}
-              onChange=${() => set({ members: on ? d.members.filter((x) => x !== u.uid) : [...d.members, u.uid] })} />${u.name}</label>`;
-          })}</div>
-          <small>People can also join or leave a project themselves.${makeFolder || (portalFolder && !manualLinks) ? ' The Drive folder’s sharing follows this list.' : ''}</small></div>
       </div>
       <div class="modal-foot"><button type="button" class="btn ghost" onClick=${onClose}>Cancel</button>
         <button class="btn primary" disabled=${!!busy}>${busy || (isNew ? 'Create project' : 'Save project')}</button></div>

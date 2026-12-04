@@ -64,6 +64,13 @@ test('weekly digest lists open assigned work and unassigned team tasks on joined
   assert.equal(msg.subject, 'Your week: 2 open tasks, 1 unassigned on your team');
 });
 
+test('weekly digest uses the roles an admin set on a project, instead of usual roles there', () => {
+  const withRoles = new Map([...projectsById].map(([id, p]) => [id, id === 'p1' ? { ...p, roles: { ari: ['Writer'] } } : p]));
+  const msg = buildWeeklyDigest({ user: ari, tasks, projectsById: withRoles, today: '2026-12-07', portalUrl: 'u' });
+  assert.match(msg.text, /Unassigned on your team \(1\)\n- Writer thing/);
+  assert.doesNotMatch(msg.text, /Unclaimed art/);
+});
+
 test('weekly digest follows notification settings and skips empty or inactive people', () => {
   const noUnassigned = { ...ari, settings: { notify: { weeklyUnassigned: false } } };
   assert.doesNotMatch(buildWeeklyDigest({ user: noUnassigned, tasks, projectsById, today: '2026-12-07', portalUrl: 'u' }).text, /Unassigned/);
