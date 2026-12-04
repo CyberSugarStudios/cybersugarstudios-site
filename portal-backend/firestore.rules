@@ -1,0 +1,120 @@
+rules_version = '2';
+
+// CyberSugar Studios team portal.
+//
+// Who can see what:
+// - Anyone can sign in with Google, but they stay "pending" until an admin approves them
+//   and puts them on one or more teams. Pending and disabled accounts see nothing.
+// - Active members see every project in the Projects directory, so they can join one.
+// - Active members see a task only when it belongs to one of their teams AND they are on
+//   that project's team. Admins see everything.
+// - Active members see the profiles of people who share a team with them.
+// - Only admins create, edit, and delete projects, delete tasks, approve people, and
+//   change anyone's teams or admin access. Members can add or remove only themselves
+//   from a project's team.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function teamNames() {
+      return ['Artist', 'Voice Actor', 'Musician', 'Audio', 'Writer', 'Programmer', 'Business Administration'];
+    }
+
+    function signedIn() { return request.auth != null; }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function projectPath(pid) { return /databases/$(database)/documents/projects/$(pid); }
+    function me() { return get(userPath(request.auth.uid)).data; }
+
+    function active() {
+      return signedIn() && exists(userPath(request.auth.uid)) && me().status == 'active';
+    }
+    function admin() { return active() && me().get('isAdmin', false) == true; }
+
+    function memberOf(pid) {
+      return pid is string && exists(projectPath(pid))
+        && request.auth.uid in get(projectPath(pid)).data.members;
+    }
+
+    function canSeeTask(t) {
+      return admin() || (active() && t.team in me().teams && memberOf(t.projectId));
+    }
+
+    function validDate(v) {
+      return v == null || (v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+    }
+
+    function validTask(t) {
+      return t.keys().hasAll(['projectId', 'team', 'title', 'status', 'priority', 'startDate', 'dueDate',
+                              'assigneeIds', 'primaryAssignee', 'requiresFile', 'attachments',
+                              'subtasks', 'timeLogs', 'createdBy'])
+        && t.title is string && t.title.size() > 0 && t.title.size() <= 200
+        && t.team in teamNames()
+        && t.status in ['todo', 'doing', 'review', 'done']
+        && t.priority in ['low', 'normal', 'high', 'urgent']
+        && validDate(t.startDate) && validDate(t.dueDate)
+        && t.assigneeIds is list && t.assigneeIds.size() <= 25
+        // Every assigned task has exactly one primary assignee, chosen from its assignees.
+        && ((t.assigneeIds.size() == 0 && t.primaryAssignee == null)
+            || (t.primaryAssignee is string && t.primaryAssignee in t.assigneeIds))
+        && t.requiresFile is bool
+        && t.subtasks is list && t.subtasks.size() <= 100
+        && t.attachments is list && t.timeLogs is list
+        // A task that requires a file can't be closed until at least one is attached.
+        && (t.status != 'done' || t.requiresFile == false || t.attachments.size() > 0);
+    }
+
+    function selfMembershipChange() {
+      let before = resource.data.members.toSet();
+      let after = request.resource.data.members.toSet();
+      let self = [request.auth.uid].toSet();
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && ((after == before.union(self) && resource.data.status != 'archived')
+            || after == before.difference(self));
+    }
+
+    match /config/{docId} {
+      allow read: if active();
+      allow write: if admin();
+    }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || admin()
+        || (active() && resource.data.status == 'active' && resource.data.teams.hasAny(me().teams)));
+      allow list: if admin()
+        || (active() && resource.data.status == 'active' && resource.data.teams.hasAny(me().teams));
+
+      // First sign-in: people may only create their own record, as a pending request.
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.teams == []
+        && request.resource.data.isAdmin == false
+        && request.resource.data.email == request.auth.token.email;
+
+      // People may change their own name, photo, settings, and planner, nothing else.
+      allow update: if admin()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['name', 'photoURL', 'settings', 'plan', 'lastSeenAt']));
+
+      allow delete: if admin();
+    }
+
+    match /projects/{pid} {
+      allow read: if active();
+      allow create, delete: if admin();
+      allow update: if admin() || (active() && selfMembershipChange());
+    }
+
+    match /tasks/{tid} {
+      allow read: if canSeeTask(resource.data);
+      allow create: if canSeeTask(request.resource.data)
+        && validTask(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if canSeeTask(resource.data)
+        && canSeeTask(request.resource.data)
+        && validTask(request.resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy;
+      allow delete: if admin();
+    }
+  }
+}

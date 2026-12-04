@@ -1,0 +1,21 @@
+{
+  "name": "cybersugar-portal-backend",
+  "private": true,
+  "type": "module",
+  "description": "Firebase rules, notification functions, and tests for the CyberSugar Studios team portal.",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-cybersugar-portal \"node --test test/*.test.mjs\"",
+    "test:functions": "node --test functions/test/*.test.mjs",
+    "build:vendor": "esbuild vendor-entry.js --bundle --format=esm --minify --target=es2020 --outfile=../portal/vendor/firebase.js && cp node_modules/htm/preact/standalone.module.js ../portal/vendor/preact-htm.js",
+    "deploy:rules": "firebase deploy --only firestore",
+    "deploy:functions": "firebase deploy --only functions",
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-cybersugar-portal"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "esbuild": "0.28.2",
+    "firebase": "12.19.0",
+    "firebase-tools": "15.38.1",
+    "htm": "3.1.1"
+  }
+}
