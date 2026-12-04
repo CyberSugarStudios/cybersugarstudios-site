@@ -28,10 +28,17 @@ const sameRoles = (a, b) => a.length === b.length && a.every((r) => b.includes(r
 
 /** Every project tag: the studio's list (Admin → Project tags), plus any still on a project. */
 export const projectTags = (s) => [...new Set([...(s.config.projectTags ?? []), ...Object.values(s.projects).flatMap((p) => p.tags ?? [])])];
+// The Projects page filter. Paused projects count as active: they're underway, just on hold.
+const FILTERS = [
+  { id: 'active', label: 'Active', test: (p) => p.status === 'active' || p.status === 'paused', none: 'No active projects', word: 'active ' },
+  { id: 'planning', label: 'Planning', test: (p) => p.status === 'planning', none: 'No projects in planning', word: 'planning ' },
+  { id: 'done', label: 'Finished', test: (p) => !isLive(p), none: 'No finished projects', word: 'finished ' },
+  { id: 'all', label: 'All', test: () => true, none: 'No projects yet', word: '' },
+];
 const leadOf = (s, p) => (p.lead && (p.members ?? []).includes(p.lead) ? userOf(s, p.lead) : null);
 
 export function ProjectsView({ s, v, route }) {
-  const [filter, setFilter] = useState('live');
+  const [filter, setFilter] = useState('active');
   const [tag, setTag] = useState('');
   const [editing, setEditing] = useState(null);       // project, or {} for a new one
   const [reordering, setReordering] = useState(false);
@@ -46,8 +53,8 @@ export function ProjectsView({ s, v, route }) {
   if (reordering && admin) return html`<div class="page"><${ProjectReorder} projects=${all} onDone=${() => setReordering(false)} /></div>`;
   const tags = projectTags(s).filter((t) => all.some((p) => (p.tags ?? []).includes(t)));
   const activeTag = tags.includes(tag) ? tag : '';
-  const shown = all.filter((p) => (filter === 'live' ? isLive(p) : filter === 'done' ? !isLive(p) : true)
-    && (!activeTag || (p.tags ?? []).includes(activeTag)));
+  const f = FILTERS.find((x) => x.id === filter) ?? FILTERS[0];
+  const shown = all.filter((p) => f.test(p) && (!activeTag || (p.tags ?? []).includes(activeTag)));
   const progressOf = (p) => {
     const ts = visibleTasks(s, v).filter((t) => t.projectId === p.id);
     return ts.length ? ts.filter((t) => t.status === 'done').length / ts.length : 0;
@@ -56,7 +63,7 @@ export function ProjectsView({ s, v, route }) {
     <div class="page-head">
       <div><h1>Projects</h1><p>What the studio is working on. Join a project’s team to see your role’s tasks for it.</p></div>
       <div class="actions">
-        <${Seg} label="Show projects" value=${filter} onChange=${setFilter} options=${[{ id: 'live', label: 'Active' }, { id: 'done', label: 'Finished' }, { id: 'all', label: 'All' }]} />
+        <${Seg} label="Show projects" value=${filter} onChange=${setFilter} options=${FILTERS.map(({ id, label }) => ({ id, label }))} />
         ${admin && all.length > 1 && html`<button class="btn secondary" onClick=${() => setReordering(true)}><${Icon} name="list" size=${16} />Reorder</button>`}
         ${admin && html`<button class="btn primary" onClick=${() => setEditing({})}><${Icon} name="plus" />New project</button>`}
       </div>
@@ -69,7 +76,7 @@ export function ProjectsView({ s, v, route }) {
       <div class="proj-grid">${shown.map((p) => html`<${ProjectCard} key=${p.id} s=${s} v=${v} p=${p} progress=${progressOf(p)} />`)}</div>
       <h2 style="margin:28px 0 12px;font-size:1.2rem">Timeline</h2>
       <${ProjectsTimeline} s=${s} projects=${shown} progressOf=${progressOf} />`
-      : html`<div class="card"><${Empty} title=${activeTag ? `No ${filter === 'live' ? 'active ' : filter === 'done' ? 'finished ' : ''}projects tagged ${activeTag}` : filter === 'live' ? 'No active projects' : 'No projects here'}>${admin && !activeTag ? 'Create one with “New project.”' : ''}</${Empty}></div>`}
+      : html`<div class="card"><${Empty} title=${activeTag ? `No ${f.word}projects tagged ${activeTag}` : f.none}>${admin && !activeTag && f.id !== 'done' ? 'Create one with “New project.”' : ''}</${Empty}></div>`}
     ${editing && html`<${ProjectEditor} s=${s} p=${editing} onClose=${() => setEditing(null)} />`}
   </div>`;
 }

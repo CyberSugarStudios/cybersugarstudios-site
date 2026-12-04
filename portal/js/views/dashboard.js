@@ -148,6 +148,7 @@ function StudioOverview({ s, v }) {
   const unassigned = open.filter(isUnassigned);
   const pending = Object.values(s.users).filter((u) => u.status === 'pending');
   const recent = tasks.filter((t) => t.status === 'done' && t.completedAt).sort((a, b) => b.completedAt - a.completedAt).slice(0, 6);
+  const active = live.filter((p) => p.status === 'active');
   return html`
     <div class="tiles">
       <a class=${cx('tile', pending.length && 'alert')} href="#/admin"><div class="n">${pending.length}</div><div class="l">Waiting for approval</div></a>
@@ -166,14 +167,14 @@ function StudioOverview({ s, v }) {
         </${Card}>
       </div>
       <div class="stack">
-        <${Card} title="Live projects" count=${live.length} action=${html`<a href="#/projects" class="hint">All projects</a>`}>
-          ${live.length ? html`<div class="stack" style="gap:12px">${live.map((p) => {
+        <${Card} title="Active projects" count=${active.length} action=${html`<a href="#/projects" class="hint">All projects</a>`}>
+          ${active.length ? html`<div class="stack" style="gap:12px">${active.map((p) => {
             const pts = tasks.filter((t) => t.projectId === p.id);
             const done = pts.filter((t) => t.status === 'done').length;
             return html`<a key=${p.id} href=${`#/projects/${encodeURIComponent(p.id)}`} style="text-decoration:none;color:inherit;display:grid;gap:5px">
-              <span class="row" style="justify-content:space-between"><b>${p.name}</b><span class=${`pstatus ${p.status}`}>${projectStatusLabel(p.status)}</span></span>
+              <b>${p.name}</b>
               <${Progress} value=${done} total=${pts.length} /><small class="muted">${done} of ${pts.length} tasks done · ${(p.members ?? []).length} people</small></a>`;
-          })}</div>` : html`<${Empty} title="No live projects"><a href="#/projects">Create one</a></${Empty}>`}
+          })}</div>` : html`<${Empty} title="No active projects">Projects show here once their status is Active. <a href="#/projects">All projects</a></${Empty}>`}
         </${Card}>
         <${Card} title="Recently finished">
           ${recent.length ? html`<div class="mini">${recent.map((t) => html`<a key=${t.id} class="mini-row" href=${`#/task/${encodeURIComponent(t.id)}`}>
