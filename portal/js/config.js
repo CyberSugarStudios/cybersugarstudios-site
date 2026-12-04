@@ -21,9 +21,9 @@ export const firebaseConfig = {
 // - clientId: the "Web client (auto created by Google Service)" OAuth client ID on that same page.
 // - appId: the Firebase project number (Project settings → General).
 export const googleDrive = {
-  apiKey: '',
-  clientId: '',
-  appId: '',
+  apiKey: 'AIzaSyB39fVeGkaUdVRsouNqSbiR1ZByTxfxQa8',
+  clientId: '853241082768-38ttjitddcu6bblsoa555h5srkq4mur1.apps.googleusercontent.com',
+  appId: '853241082768',
 };
 
 // Used for "today", due dates, and the weekly reminder emails.
