@@ -12,6 +12,7 @@ import { Avatar, Progress, Switch } from '../ui/components.js';
 import { Modal, toast, toastError, confirmDialog, timeDialog } from '../ui/overlays.js';
 import { setStatus, toggleSubtask, logTime } from '../actions.js';
 import { driveConfigured, pickDriveFiles, pickLocalFiles } from '../drive.js';
+import { waitingForAccess, folderOwnerName } from '../driveProjects.js';
 
 // One-line text that wraps instead of scrolling sideways: grows to fit, and Enter finishes editing.
 const fit = (el) => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; } };
@@ -263,6 +264,7 @@ function Files({ s, task, project, patch, me, isNew }) {
   const folder = teamFolder(project, task.team);
   const demo = getState().mode === 'demo';
   const canUpload = demo || (driveConfigured() && !!driveId(folder));
+  const waiting = !demo && canUpload && waitingForAccess(project, me.uid);
   const add = (list) => {
     const fresh = list.filter((f) => !files.some((x) => x.id === f.id))
       .map((f) => ({ id: f.id || rid(8), name: f.name || 'Drive file', url: f.url || '', mimeType: f.mimeType || '', uploadedBy: me.uid, at: Date.now() }));
@@ -304,6 +306,7 @@ function Files({ s, task, project, patch, me, isNew }) {
     ${!canUpload && html`<p class="hint" style="margin-top:6px">${!driveConfigured()
       ? 'Drive uploads aren’t switched on yet (see SETUP.md). Upload in Drive, then add the link here.'
       : `No Drive folder is set for ${project?.name ?? 'this project'} yet. An admin can add one on the project page.`}</p>`}
+    ${waiting && html`<p class="hint" style="margin-top:6px">${folderOwnerName(s, project)} hasn’t shared ${project.name}’s Drive folder with you yet, so uploading may not work until they do. They’ll see a reminder in the portal.</p>`}
     ${linkOpen && html`<form class="row" style="margin-top:8px" onSubmit=${addLink}>
       <input class="input" style="flex:1 1 140px" placeholder="File name" value=${link.name} onInput=${(e) => setLink({ ...link, name: e.target.value })} aria-label="File name" />
       <input class="input" style="flex:2 1 220px" placeholder="https://drive.google.com/…" value=${link.url} onInput=${(e) => setLink({ ...link, url: e.target.value })} aria-label="Drive link" />

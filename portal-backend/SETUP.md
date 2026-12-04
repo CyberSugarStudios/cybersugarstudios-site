@@ -139,7 +139,7 @@ Part 1 is done.
 
 ## Part 2: Upload to Drive (optional)
 
-This turns on the **Upload to Drive** button, which opens Google's file picker right in the task's team folder. Firebase projects are also Google Cloud projects, so this part happens in the Google Cloud console.
+This turns on the **Upload to Drive** button, which opens Google's file picker right in the task's team folder. It also lets the portal make and share each project's Drive folders for you. Firebase projects are also Google Cloud projects, so this part happens in the Google Cloud console.
 
 ### Step 9. Open the portal project in Google Cloud
 
@@ -197,13 +197,23 @@ Firebase usually set this up when you turned on Google sign-in.
 
 3. Commit and push.
 
-### Step 15. Set up the Drive folders
+### Step 15. Create a project to try it
 
-1. In Google Drive, make a folder for each project, with a subfolder for each team that works on it.
-2. Share the project folder with the team as **Editor**, so people can upload.
-3. In the portal, open **Projects → (the project) → Edit**. Paste the project folder link and each team's subfolder link, then **Save project**.
+There's nothing more to set up. The portal makes, links, and shares each project's folders:
 
-**Test it:** open an Artist task and click **Upload to Drive**. Google asks once to let the portal "see, edit, create, and delete only the specific Google Drive files you use with this app". Then the picker opens on the Artist folder.
+1. In the portal, open **Projects → New project**. Leave **Create a Drive folder for this project** on, tick the team members, and click **Create project**.
+2. The first time, Google asks you to let the portal "see, edit, create, and delete only the specific Google Drive files you use with this app". Click **Continue**.
+3. In your Google Drive, open **CyberSugar Team Portal → (the project)**. It has a subfolder for each team. The project page in the portal links them all, and the project's members and the portal's admins can edit them.
+
+**Test the upload:** open an Artist task in that project and click **Upload to Drive**. The picker opens on the Artist folder.
+
+**How the folders keep up:**
+
+- People who join a project later get edit access to its folder. People who leave lose it, but the files they uploaded stay.
+- Google only lets the portal change a folder's sharing from the account that made it, so updates run in your browser. While you have the portal open and have used Drive in it, they happen on their own. Otherwise a pink bar at the top says who's waiting. Click **Update Drive access** and it's done.
+- Renaming a project renames its folder. Deleting a project in the portal leaves its folder in your Drive.
+- Already have folders for a project? Turn the switch off and paste their links instead. For an existing project, **Edit → Use pasted folder links instead** does the same.
+- A project without folders (made with the switch off, or if Google wasn't reachable) has a **Create Drive folders** button on its page.
 
 ---
 
@@ -309,7 +319,10 @@ The emails come from `CyberSugar Studios <info@cybersugarstudios.com>`. Gmail on
 | A loading error that mentions an index | The indexes are still building (Firestore → Indexes). Wait a few minutes. |
 | "Missing or insufficient permissions" for everyone | The rules aren't installed in this project. Run Step 5 again. |
 | Someone is stuck on "You're almost in" | An admin hasn't approved them yet (Admin → People), or for the first admin, `status` isn't exactly `active` (Step 8). |
-| **Upload to Drive** is greyed out | The hint under it says why: either `googleDrive` in `config.js` is blank (or not pushed yet), or the project has no Drive folder link (Step 15). |
+| **Upload to Drive** is greyed out | The hint under it says why: either `googleDrive` in `config.js` is blank (or not pushed yet), or the project has no Drive folder yet (**Create Drive folders** on the project page). |
+| "The Google Drive API isn't turned on" when creating a project | Step 10, item 3. Then click **Create Drive folders** on the project page. |
+| "Your browser blocked Google's window" | Allow pop-ups for `cybersugarstudios.com`, then try again. |
+| Someone sees "hasn't shared this folder with you yet" | The admin who made the folder clicks **Update Drive access** in the pink bar the next time they open the portal. |
 | Picker says the developer key is invalid | Step 12: the key must allow **Google Picker API** and `https://cybersugarstudios.com/*`. |
 | Picker or sign-in mentions "origin" | Step 13: add `https://cybersugarstudios.com` to Authorized JavaScript origins. |
 | Deploy says your login can't see the project | Typo in `projectId`, or `npx firebase login` with the right account. |
@@ -343,5 +356,6 @@ To try it against local emulators instead of demo data, run `npm run emulators` 
 ## Good to know
 
 - **Who sees what:** members see tasks only for their own teams, on projects they've joined. They see teammates on their teams, and every project in the Projects list, so they can join one. Admins see everything and can "view as" any role from the header.
-- **Removing someone:** turning off a person's access keeps their name on past work. Removing them deletes their portal account and takes them off every project. Neither touches their Google account or Drive files.
+- **Removing someone:** turning off a person's access keeps their name on past work. Removing them deletes their portal account and takes them off every project. Either way, the portal also takes back their access to its project folders (the next time the folders' admin updates Drive access). Neither touches their Google account or files they own.
+- **Drive storage:** project folders live in the Drive of the admin who created the project, but each uploaded file counts against the storage of whoever uploaded it.
 - **Public files:** GitHub Pages publishes this whole repository, `portal-backend/` included. Nothing in it is secret. Passwords live in Secret Manager (Step 18), and the portal page asks search engines not to index it.

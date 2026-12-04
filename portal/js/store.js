@@ -13,6 +13,7 @@ let state = {
   config: DEFAULT_CONFIG,
   viewAs: null,            // a team id while an admin is viewing the portal as that role
   ready: false,            // first data load finished
+  allPeople: false,        // an admin's full list of people has loaded
 };
 
 const listeners = new Set();

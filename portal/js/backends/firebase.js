@@ -49,6 +49,7 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
     projectTasks = {};
     serverMembers = {};
     keys = { users: null, tasks: null };
+    if (getState().allPeople) setState({ allPeople: false });
   }
 
   function syncData() {
@@ -76,7 +77,7 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
       keys.users = usersKey;
       stop('users');
       if (me.isAdmin) {
-        subs.set('users', fb.onSnapshot(fb.collection(db, 'users'), (snap) => { healthy(); setState({ users: withUid(docs(snap)) }); }, softFail('people', resetUsers)));
+        subs.set('users', fb.onSnapshot(fb.collection(db, 'users'), (snap) => { healthy(); setState({ users: withUid(docs(snap)), allPeople: true }); }, softFail('people', resetUsers)));
       } else if (teams.length) {
         const q = fb.query(fb.collection(db, 'users'), fb.where('status', '==', 'active'), fb.where('teams', 'array-contains-any', teams));
         subs.set('users', fb.onSnapshot(q, (snap) => { healthy(); setState({ users: withUid(docs(snap)) }); }, softFail('people', resetUsers)));
@@ -117,7 +118,7 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
     }
   }
 
-  function resetUsers() { keys.users = null; stop('users'); }
+  function resetUsers() { keys.users = null; stop('users'); setState({ allPeople: false }); }
   function resetTasks() { keys.tasks = null; stopWhere((k) => k.startsWith('tasks:')); projectTasks = {}; }
 
   const withUid = (users) => Object.fromEntries(Object.entries(users).map(([id, u]) => [id, { ...u, uid: id }]));
@@ -127,7 +128,7 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
       stopData();
       stop('me');
       if (!user) {
-        setState({ auth: 'signedOut', me: null, users: {}, projects: {}, tasks: {}, viewAs: null, ready: false });
+        setState({ auth: 'signedOut', me: null, users: {}, projects: {}, tasks: {}, viewAs: null, ready: false, allPeople: false });
         return;
       }
       setState({ auth: 'loading' });

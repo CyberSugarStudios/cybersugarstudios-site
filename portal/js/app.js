@@ -4,7 +4,7 @@ import { viewer, nameOf } from './selectors.js';
 import { TEAMS, settingsOf } from './lib/constants.js';
 import { Icon } from './ui/icons.js';
 import { Avatar, go } from './ui/components.js';
-import { Overlays } from './ui/overlays.js';
+import { Overlays, toast, toastError } from './ui/overlays.js';
 import { cx } from './lib/util.js';
 import { SignIn, Pending, Disabled, Problem } from './views/gate.js';
 import { Dashboard } from './views/dashboard.js';
@@ -15,6 +15,8 @@ import { ProjectsView } from './views/projects.js';
 import { SettingsView } from './views/settings.js';
 import { AdminView } from './views/admin.js';
 import { AnalyticsView } from './views/analytics.js';
+import { preloadDrive } from './drive.js';
+import { autoDriveAvailable, foldersBehind, autoCatchUp, catchUpAll, connectDrive, describeFailures } from './driveProjects.js';
 
 export function parseHash(h = location.hash) {
   const [path, qs] = h.replace(/^#\/?/, '').split('?');
@@ -91,6 +93,12 @@ function Shell({ s, route }) {
 
   useEffect(() => { window.scrollTo(0, 0); }, [page]);
 
+  // Drive: load Google's sign-in script early, so Drive buttons can open Google's window straight away,
+  // and keep the folders this admin made shared with the right people.
+  const drive = autoDriveAvailable();
+  useEffect(() => { if (drive) preloadDrive(); }, [drive]);
+  useEffect(() => { if (drive && v.realAdmin) autoCatchUp(s); }, [s.projects, s.users, s.allPeople]);
+
   const closeTask = () => {
     if (openedInApp && background) history.back();
     else location.replace(task ? `#/tasks/${task.projectId}` : '#/');
@@ -148,9 +156,36 @@ function Shell({ s, route }) {
       You’re viewing the portal as a ${v.viewingAs}: their dashboard, tasks, and teammates, across every project.
       <button onClick=${() => setState({ viewAs: null })}>Back to admin</button></div>`}
     ${s.mode === 'demo' && html`<${DemoBanner} s=${s} />`}
+    ${drive && v.realAdmin && !v.viewingAs && html`<${DriveBanner} s=${s} />`}
     <main id="main">${view}</main>
     ${isTask && html`<${TaskEditor} key=${route.parts[1]} s=${s} v=${v} id=${route.parts[1]} query=${route.query} onClose=${closeTask} />`}
   `;
+}
+
+// Shown to the admin who made some project folders when people joined or left those projects and Drive
+// isn't connected in this tab yet. One click shares (or unshares) every folder that's behind.
+function DriveBanner({ s }) {
+  const [busy, setBusy] = useState(false);
+  const behind = foldersBehind(s);
+  if (!behind.length) return null;
+  const adding = new Set(behind.flatMap((x) => x.add.map((a) => a.uid)));
+  const removing = behind.reduce((n, x) => n + x.remove.length, 0);
+  const projects = behind.map((x) => x.p.name);
+  const where = projects.length === 1 ? `${projects[0]}’s Drive folder` : `${projects.length} project Drive folders`;
+  const text = adding.size && !removing
+    ? (adding.size === 1 ? `${nameOf(s, [...adding][0])} is waiting for access to ${where}.` : `${adding.size} people are waiting for access to ${where}.`)
+    : !adding.size ? `${where[0].toUpperCase()}${where.slice(1)} is still shared with people who are no longer on the project.`
+      : `Sharing on ${where} is out of date.`;
+  const update = async () => {
+    const tokP = connectDrive();
+    setBusy(true);
+    try {
+      const failed = await catchUpAll(tokP);
+      if (failed.length) toast(describeFailures(failed), 'error'); else toast('Drive access is up to date.');
+    } catch (e) { toastError(e, 'Drive access wasn’t updated'); } finally { setBusy(false); }
+  };
+  return html`<div class="banner drive" role="status"><${Icon} name="drive" size=${16} />${text}
+    <button onClick=${update} disabled=${busy}>${busy ? 'Updating…' : 'Update Drive access'}</button></div>`;
 }
 
 function DemoBanner({ s }) {

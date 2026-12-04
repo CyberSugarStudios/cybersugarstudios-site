@@ -1,17 +1,21 @@
 // Projects: every project with its description, timeline, and files. Anyone can join a project's team;
 // admins create, edit, and delete projects.
-import { html, useState } from '../../vendor/preact-htm.js';
+import { html, useState, useEffect } from '../../vendor/preact-htm.js';
 import { api } from '../store.js';
 import { PROJECT_STATUSES, TEAMS, TEAM_IDS, projectStatusLabel, isOpen, teamInfo } from '../lib/constants.js';
 import { today, fmtFull, diffDays } from '../lib/dates.js';
-
-const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
 import { rid, safeUrl, driveId, cx } from '../lib/util.js';
-import { allProjectsSorted, visibleTasks, userOf, isMember, isLive } from '../selectors.js';
+import { allProjectsSorted, visibleTasks, userOf, nameOf, isMember, isLive } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
-import { Avatar, Progress, Empty, Seg, go } from '../ui/components.js';
+import { Avatar, Progress, Empty, Seg, Switch, go } from '../ui/components.js';
 import { Modal, toast, toastError, confirmDialog } from '../ui/overlays.js';
 import { ProjectsTimeline } from './gantt.js';
+import { preloadDrive } from '../drive.js';
+import {
+  autoDriveAvailable, connectDrive, setUpProjectDrive, updateProjectDrive, accessChanges, isPortalFolder, waitingForAccess, describeFailures, folderOwnerName,
+} from '../driveProjects.js';
+
+const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
 
 export function ProjectsView({ s, v, route }) {
   const [filter, setFilter] = useState('live');
@@ -136,8 +140,9 @@ function ProjectDetail({ s, v, p, onEdit }) {
           <div class="linklist">
             ${p.driveFolderUrl && html`<a href=${p.driveFolderUrl} target="_blank" rel="noopener"><${Icon} name="drive" />Project Drive folder</a>`}
             ${(p.files ?? []).map((f) => html`<a key=${f.id} href=${f.url} target="_blank" rel="noopener"><${Icon} name="link" />${f.name}</a>`)}
-            ${!p.driveFolderUrl && !(p.files ?? []).length && html`<p class="muted">No files linked yet.${admin ? ' Add them with Edit.' : ''}</p>`}
+            ${!p.driveFolderUrl && !(p.files ?? []).length && html`<p class="muted">No files linked yet.${admin && !autoDriveAvailable() ? ' Add them with Edit.' : ''}</p>`}
           </div>
+          <${DriveStatus} s=${s} v=${v} p=${p} admin=${admin} />
           ${folders.length > 0 && html`<h3 class="label" style="margin:16px 0 8px">Team folders</h3>
             <div class="linklist">${folders.map((f) => html`<a key=${f.team} href=${f.url} target="_blank" rel="noopener"><${Icon} name=${teamInfo(f.team).icon} />${f.team}</a>`)}</div>`}
         </section>
@@ -154,6 +159,39 @@ function ProjectDetail({ s, v, p, onEdit }) {
   </div>`;
 }
 
+// The project folder's state: a button to make it, who manages its sharing, or a note that access is on its way.
+function DriveStatus({ s, v, p, admin }) {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (admin) preloadDrive(); }, [admin]);
+  if (!autoDriveAvailable() || v.viewingAs) return null;
+  if (!p.driveFolderUrl) {
+    if (!admin) return null;
+    const make = async () => {
+      const tokP = connectDrive();
+      setBusy(true);
+      try {
+        const failed = await setUpProjectDrive(p, tokP);
+        toast(`Drive folders created for ${p.name}.`);
+        if (failed.length) toast(describeFailures(failed), 'error');
+      } catch (e) { toastError(e, 'The Drive folders weren’t created'); } finally { setBusy(false); }
+    };
+    return html`<div style="margin-top:12px"><button class="btn secondary" onClick=${make} disabled=${busy}>
+      <${Icon} name="drive" size=${16} />${busy ? 'Creating folders…' : 'Create Drive folders'}</button>
+      <p class="hint" style="margin-top:6px">Makes a folder for this project in your Google Drive, with a subfolder for each team, and shares it with the project’s members.</p></div>`;
+  }
+  if (!isPortalFolder(p)) return null;
+  const owner = p.driveOwner === v.uid;
+  if (waitingForAccess(p, v.uid) && isMember(v, p) && !v.allProjects) {
+    return html`<p class="hint" style="margin-top:10px">${folderOwnerName(s, p)} hasn’t shared this folder with you yet. They’ll see a reminder in the portal.</p>`;
+  }
+  if (!admin) return null;
+  const { add, remove } = accessChanges(p, s);
+  const behind = add.length + remove.length;
+  return html`<p class="hint" style="margin-top:10px">${owner
+    ? `In your Google Drive, shared with the project’s members and admins.${behind ? ` ${behind} ${behind === 1 ? 'change' : 'changes'} to sharing waiting.` : ''}`
+    : `In ${nameOf(s, p.driveOwner)}’s Google Drive. Sharing updates when they use the portal.`}</p>`;
+}
+
 function TeamProgress({ tasks }) {
   const rows = TEAMS.map((t) => {
     const ts = tasks.filter((x) => x.team === t.id);
@@ -167,34 +205,74 @@ function TeamProgress({ tasks }) {
 
 function ProjectEditor({ s, p, onClose }) {
   const isNew = !p.id;
+  const auto = autoDriveAvailable();
+  const portalFolder = isPortalFolder(p);
   const [d, setD] = useState(() => ({
     name: p.name ?? '', description: p.description ?? '', status: p.status ?? 'planning', startDate: p.startDate ?? '', endDate: p.endDate ?? '',
     driveFolderUrl: p.driveFolderUrl ?? '', teamFolders: { ...(p.teamFolders ?? {}) },
     milestones: (p.milestones ?? []).map((m) => ({ ...m })), files: (p.files ?? []).map((f) => ({ ...f })), members: [...(p.members ?? [])],
   }));
-  const [busy, setBusy] = useState(false);
+  // New projects get portal-made Drive folders unless this is turned off. Pasted links are the fallback.
+  const [makeFolder, setMakeFolder] = useState(isNew && auto);
+  const [manualLinks, setManualLinks] = useState(!portalFolder && !(isNew && auto));
+  const [busy, setBusy] = useState('');
   const set = (patch) => setD((x) => ({ ...x, ...patch }));
   const people = Object.values(s.users).filter((u) => u.status === 'active').sort((a, b) => a.name.localeCompare(b.name));
+  useEffect(() => { if (auto) preloadDrive(); }, []);
 
-  const save = async (e) => {
+  const save = (e) => {
     e.preventDefault();
     if (!d.name.trim()) { toast('Give the project a name.', 'error'); return; }
     if (d.startDate && d.endDate && d.endDate < d.startDate) { toast('The end date is before the start date.', 'error'); return; }
-    const badLink = [d.driveFolderUrl, ...Object.values(d.teamFolders), ...d.files.map((f) => f.url)].find((u) => u && !safeUrl(u));
+    const links = manualLinks ? [d.driveFolderUrl, ...Object.values(d.teamFolders)] : [];
+    const badLink = [...links, ...d.files.map((f) => f.url)].find((u) => u && !safeUrl(u));
     if (badLink) { toast(`“${badLink}” isn’t a full link. Links start with https://`, 'error'); return; }
     const data = {
       name: d.name.trim(), description: d.description.trim(), status: d.status, startDate: d.startDate || null, endDate: d.endDate || null,
-      driveFolderUrl: d.driveFolderUrl.trim(),
-      teamFolders: Object.fromEntries(Object.entries(d.teamFolders).map(([k, u]) => [k, u.trim()]).filter(([, u]) => u)),
       milestones: d.milestones.filter((m) => m.name.trim() && m.date).map((m) => ({ id: m.id, name: m.name.trim(), date: m.date })),
       files: d.files.filter((f) => f.url.trim()).map((f) => ({ id: f.id, name: f.name.trim() || 'File', url: f.url.trim() })),
       members: d.members,
     };
-    setBusy(true);
+    if (manualLinks) {
+      Object.assign(data, {
+        driveFolderUrl: d.driveFolderUrl.trim(),
+        teamFolders: Object.fromEntries(Object.entries(d.teamFolders).map(([k, u]) => [k, u.trim()]).filter(([, u]) => u)),
+      });
+      // Switching a portal-made folder to pasted links: stop managing the old folder.
+      if (portalFolder) Object.assign(data, { driveFolderId: null, teamFolderIds: null, driveOwner: null, driveShares: null });
+    }
+    // Drive changes this save needs. Google's sign-in window must open in this click, before any await.
+    const mine = auto && portalFolder && !manualLinks && p.driveOwner === s.me.uid;
+    const sharing = mine && (() => { const c = accessChanges({ ...p, members: data.members }, s); return c.add.length + c.remove.length > 0; })();
+    const driveWork = isNew ? makeFolder : mine && (data.name !== p.name || sharing);
+    const tokP = driveWork ? connectDrive() : null;
+    finish(data, tokP);
+  };
+
+  const finish = async (data, tokP) => {
+    setBusy('Saving…');
+    let id = p.id;
     try {
-      if (isNew) { const id = await api().createProject(data); toast(`${data.name} created.`); onClose(); go(`#/projects/${encodeURIComponent(id)}`); }
-      else { await api().updateProject(p.id, data); toast('Project saved.'); onClose(); }
-    } catch (err) { toastError(err, 'The project wasn’t saved'); setBusy(false); }
+      if (isNew) id = await api().createProject(data);
+      else await api().updateProject(p.id, data);
+    } catch (err) { toastError(err, 'The project wasn’t saved'); setBusy(''); return; }
+    let failed = [];
+    let driveOk = !!tokP;
+    if (tokP) {
+      setBusy(isNew ? 'Creating Drive folders…' : 'Updating Drive…');
+      try {
+        failed = isNew ? await setUpProjectDrive({ id, ...data }, tokP) : await updateProjectDrive(p, data, tokP);
+      } catch (err) {
+        driveOk = false;
+        toast(isNew
+          ? `${data.name} was created, but its Drive folders weren’t. ${err.message} Try again with “Create Drive folders” on the project page.`
+          : `The project was saved, but its Drive folder wasn’t updated. ${err.message}`, 'error');
+      }
+    }
+    if (!tokP || driveOk) toast(isNew ? `${data.name} created${driveOk ? ', with its Drive folders' : ''}.` : 'Project saved.');
+    if (failed.length) toast(describeFailures(failed), 'error');
+    onClose();
+    if (isNew) go(`#/projects/${encodeURIComponent(id)}`);
   };
 
   const listEdit = (key, blank) => ({
@@ -204,6 +282,30 @@ function ProjectEditor({ s, p, onClose }) {
   });
   const ms = listEdit('milestones', { name: '', date: '' });
   const files = listEdit('files', { name: '', url: '' });
+
+  const pasteLinks = html`
+    <label class="field"><span>Project Drive folder</span>
+      <input class="input" placeholder="https://drive.google.com/drive/folders/…" value=${d.driveFolderUrl} onInput=${(e) => set({ driveFolderUrl: e.target.value })} />
+      <small>${d.driveFolderUrl && !driveId(d.driveFolderUrl) ? 'That doesn’t look like a Drive folder link.' : 'Each team’s uploads go to its own subfolder below, or here if a team has none.'}</small></label>
+    <details open=${Object.keys(p.teamFolders ?? {}).length > 0}><summary class="label" style="cursor:pointer;margin-bottom:8px">Team subfolders</summary>
+      <div class="grid two">${TEAM_IDS.map((t) => html`<label class="field" key=${t}><span>${t}</span>
+        <input class="input" placeholder="Drive folder link" value=${d.teamFolders[t] ?? ''} onInput=${(e) => set({ teamFolders: { ...d.teamFolders, [t]: e.target.value } })} /></label>`)}</div>
+    </details>`;
+
+  let driveFields;
+  if (isNew && auto) {
+    driveFields = html`<div class="field"><span>Drive</span>
+      <${Switch} checked=${makeFolder} onChange=${(on) => { setMakeFolder(on); setManualLinks(!on); }} title="Create a Drive folder for this project">
+        Makes a folder in your Google Drive with a subfolder for each team, links them here, and shares them with the project’s members. People who join later get access too.</${Switch}></div>
+      ${!makeFolder && pasteLinks}`;
+  } else if (portalFolder && !manualLinks) {
+    driveFields = html`<div class="field"><span>Drive</span>
+      <div class="callout ok"><${Icon} name="drive" size=${16} /><span>${`The portal made this project’s folders in ${p.driveOwner === s.me.uid ? 'your' : `${nameOf(s, p.driveOwner)}’s`} Google Drive and shares them with its members. `}
+        <a href=${p.driveFolderUrl} target="_blank" rel="noopener">Open the folder</a></span></div>
+      <small><button type="button" class="btn sm ghost" style="padding-left:0" onClick=${() => setManualLinks(true)}>Use pasted folder links instead</button></small></div>`;
+  } else {
+    driveFields = pasteLinks;
+  }
 
   return html`<${Modal} title=${isNew ? 'New project' : `Edit ${p.name}`} size="mid" onClose=${onClose}>
     <form onSubmit=${save}>
@@ -222,13 +324,7 @@ function ProjectEditor({ s, p, onClose }) {
             <input class="input" type="date" style="flex:0 0 170px" value=${m.date} onChange=${(e) => ms.update(m.id, { date: e.target.value })} aria-label="Milestone date" />
             <button type="button" class="btn icon ghost" onClick=${() => ms.remove(m.id)} aria-label="Remove milestone"><${Icon} name="x" size=${16} /></button></div>`)}
           <button type="button" class="btn sm secondary" style="justify-self:start" onClick=${ms.add}><${Icon} name="plus" size=${14} />Add milestone</button></div></div>
-        <label class="field"><span>Project Drive folder</span>
-          <input class="input" placeholder="https://drive.google.com/drive/folders/…" value=${d.driveFolderUrl} onInput=${(e) => set({ driveFolderUrl: e.target.value })} />
-          <small>${d.driveFolderUrl && !driveId(d.driveFolderUrl) ? 'That doesn’t look like a Drive folder link.' : 'Each team’s uploads go to its own subfolder below, or here if a team has none.'}</small></label>
-        <details open=${Object.keys(p.teamFolders ?? {}).length > 0}><summary class="label" style="cursor:pointer;margin-bottom:8px">Team subfolders</summary>
-          <div class="grid two">${TEAM_IDS.map((t) => html`<label class="field" key=${t}><span>${t}</span>
-            <input class="input" placeholder="Drive folder link" value=${d.teamFolders[t] ?? ''} onInput=${(e) => set({ teamFolders: { ...d.teamFolders, [t]: e.target.value } })} /></label>`)}</div>
-        </details>
+        ${driveFields}
         <div class="field"><span>Project management files</span><div class="edit-list">
           ${d.files.map((f) => html`<div class="row" key=${f.id}>
             <input class="input" placeholder="Name (e.g. Roadmap)" value=${f.name} onInput=${(e) => files.update(f.id, { name: e.target.value })} aria-label="File name" />
@@ -241,10 +337,10 @@ function ProjectEditor({ s, p, onClose }) {
             return html`<label key=${u.uid} class=${on ? 'on' : ''}><input type="checkbox" checked=${on}
               onChange=${() => set({ members: on ? d.members.filter((x) => x !== u.uid) : [...d.members, u.uid] })} />${u.name}</label>`;
           })}</div>
-          <small>People can also join or leave a project themselves.</small></div>
+          <small>People can also join or leave a project themselves.${makeFolder || (portalFolder && !manualLinks) ? ' The Drive folder’s sharing follows this list.' : ''}</small></div>
       </div>
       <div class="modal-foot"><button type="button" class="btn ghost" onClick=${onClose}>Cancel</button>
-        <button class="btn primary" disabled=${busy}>${busy ? 'Saving…' : isNew ? 'Create project' : 'Save project'}</button></div>
+        <button class="btn primary" disabled=${!!busy}>${busy || (isNew ? 'Create project' : 'Save project')}</button></div>
     </form>
   </${Modal}>`;
 }
