@@ -96,18 +96,9 @@ No terminal needed: this works like APX, in the Firebase console.
 4. Open `portal-backend/firestore.rules` from the repository, copy all of it, and paste it into the editor.
 5. Click **Publish**.
 
-### Step 6. Add two indexes
+### Step 6. Add an index
 
 Still in **Firestore Database**, click the **Indexes** tab, then **Composite**, then **Create index** (or **Add index**). Make this one:
-
-| Setting | Value |
-|---|---|
-| Collection ID | `users` |
-| Field 1 | `status`, **Ascending** |
-| Field 2 | `teams`, **Arrays** |
-| Query scope | **Collection** |
-
-Click **Create**. Then make the second one:
 
 | Setting | Value |
 |---|---|
@@ -116,7 +107,7 @@ Click **Create**. Then make the second one:
 | Field 2 | `team`, **Ascending** |
 | Query scope | **Collection** |
 
-They show **Building** for a few minutes, then **Enabled**. If Firebase says one isn't needed, skip it. If an index is ever missing, the portal shows a **Create the missing index** button that makes it in one click.
+Click **Create**. It shows **Building** for a few minutes, then **Enabled**. If an index is ever missing, the portal shows a **Create the missing index** button that makes it in one click. (Earlier versions of this guide also had a `users` index on `status` and `teams`. The portal no longer uses it, so you can delete it or leave it.)
 
 ### Step 7. Go live
 
@@ -357,9 +348,11 @@ To try it against local emulators instead of demo data, run `npm run emulators` 
 
 ## Good to know
 
-- **Who sees what:** members see tasks only for their roles, on projects they've joined. They see people who share a usual role with them and everyone on their projects, plus every project in the Projects list (charter and budget included), so they can join one. Admins see everything and can "view as" any role from the header.
-- **Roles:** the teams an admin ticks under **Admin → People** are each person's usual roles. To give someone different roles on one project, open the project, click **Edit**, and pick their roles under **People and roles**. People who join a project on their own start with their usual roles.
-- **Only admins** edit projects (charter, game links, tags, the lead, and roles), reorder projects (**Projects → Reorder**, the order everyone sees), manage tags (**Admin → Project tags**), and decide which tasks and checklist items need a file.
+- **Who sees what:** members see tasks only for their roles, on projects they've joined. They see everyone whose access is on (name, photo, title, and roles), anyone on their projects, and every project in the Projects list (charter and budget included), so they can join one. Admins see everything and can "view as" any role from the header.
+- **Titles:** admins give people titles, like "Character Artist" or "Foley Artist", under **Admin → People** (or when approving someone). Titles show next to names around the portal. People can't change their own.
+- **Roles:** the teams an admin ticks under **Admin → People** are each person's usual roles. When people join a project, they pick which of their usual roles they'll work in there. To give someone other roles on one project, open the project, click **Edit**, and pick their roles under **People and roles**.
+- **Project leads** can edit their project: its charter, dates, status, milestones, links, files, tags (from the studio's list), people's roles there, adding people, and handing the lead to another member. They can't take people off the project, delete it, or change its Drive folders. A lead who leaves the project gives up the lead spot.
+- **Only admins** create, delete, and reorder projects (**Projects → Reorder**, the order everyone sees), take people off projects, set up Drive folders, make tags (**Admin → Project tags**), set titles, and decide which tasks and checklist items need a file.
 - **Profile pictures** come from Google and refresh at each sign-in. Anyone can upload their own instead under **Settings**, and switch back with **Use my Google photo**.
 - **Removing someone:** turning off a person's access keeps their name on past work. Removing them deletes their portal account and takes them off every project. Either way, the portal also takes back their access to its project folders (the next time the folders' admin updates Drive access). Neither touches their Google account or files they own.
 - **Drive storage:** project folders live in the Drive of the admin who created the project, but each uploaded file counts against the storage of whoever uploaded it.

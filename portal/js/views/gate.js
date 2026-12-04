@@ -43,7 +43,7 @@ function DemoSignIn() {
     <p>Pick someone to see the portal as they would. Each role has its own dashboard and only sees its team’s tasks.</p>
     <div class="demo-people">
       ${people.map((p) => html`<button key=${p.uid} onClick=${() => api().signIn(p.uid)}>
-        <${Avatar} user=${p} size=${36} /><span><b>${p.name}</b><small>${p.blurb}</small></span></button>`)}
+        <${Avatar} user=${p} size=${36} /><span><b>${p.name}</b><small>${[p.title, p.blurb].filter(Boolean).join(' · ')}</small></span></button>`)}
     </div>
     <p class="fine">${configured
       ? html`Sample data only, saved in this browser. <a href="./">Go to the real portal</a>.`

@@ -33,13 +33,25 @@ function TeamPicks({ value, onChange, disabled }) {
   })}</div>`;
 }
 
+// A person's title, like "Character Artist" or "Foley Artist". Shown next to their name around the portal.
+const TITLE_MAX = 60;
+const cleanTitle = (t) => t.trim().replace(/\s+/g, ' ').slice(0, TITLE_MAX);
+
+function TitleField({ u, onSave }) {
+  return html`<input class="input title-input" key=${u.title ?? ''} defaultValue=${u.title ?? ''} maxlength=${TITLE_MAX}
+    placeholder="Add a title" aria-label=${`Title for ${u.name}`}
+    onBlur=${(e) => { const t = cleanTitle(e.target.value); if (t !== (u.title ?? '')) onSave(t); }}
+    onKeyDown=${(e) => { if (e.key === 'Enter') e.target.blur(); }} />`;
+}
+
 function Approve({ u }) {
   const [teams, setTeams] = useState([]);
+  const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const approve = async () => {
     if (!teams.length) { toast(`Pick at least one team for ${u.name}.`, 'error'); return; }
     setBusy(true);
-    try { await api().adminUpdateUser(u.uid, { status: 'active', teams }); toast(`${u.name} can now use the portal.`); } catch (e) { toastError(e); setBusy(false); }
+    try { await api().adminUpdateUser(u.uid, { status: 'active', teams, title: cleanTitle(title) }); toast(`${u.name} can now use the portal.`); } catch (e) { toastError(e); setBusy(false); }
   };
   const decline = async () => {
     const ok = await confirmDialog({ title: `Decline ${u.name}?`, body: 'They won’t be able to use the portal. You can turn their access on later from the people list.', confirm: 'Decline', danger: true });
@@ -49,6 +61,8 @@ function Approve({ u }) {
   return html`<div class="card" style="display:grid;gap:12px">
     <div class="person"><${Avatar} user=${u} size=${40} /><div><b>${u.name}</b><small>${u.email} · asked ${fmtAgo(u.createdAt)}</small></div></div>
     <div class="field"><span>Teams</span><${TeamPicks} value=${teams} onChange=${setTeams} /></div>
+    <label class="field" style="max-width:360px"><span>Title (optional)</span>
+      <input class="input" maxlength=${TITLE_MAX} placeholder="e.g. Character Artist" value=${title} onInput=${(e) => setTitle(e.target.value)} /></label>
     <div class="row"><button class="btn primary" onClick=${approve} disabled=${busy}><${Icon} name="check" size=${16} />Approve</button>
       <button class="btn ghost" onClick=${decline}>Decline</button></div>
   </div>`;
@@ -57,7 +71,7 @@ function Approve({ u }) {
 function People({ s, v, pending }) {
   const [q, setQ] = useState('');
   const people = Object.values(s.users).filter((u) => u.status !== 'pending')
-    .filter((u) => !q || `${u.name} ${u.email} ${(u.teams ?? []).join(' ')}`.toLowerCase().includes(q.toLowerCase()))
+    .filter((u) => !q || `${u.name} ${u.email} ${u.title ?? ''} ${(u.teams ?? []).join(' ')}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => (a.status === b.status ? 0 : a.status === 'active' ? -1 : 1) || a.name.localeCompare(b.name));
   const upd = async (u, patch, msg) => { try { await api().adminUpdateUser(u.uid, patch); if (msg) toast(msg); } catch (e) { toastError(e); } };
   const remove = async (u) => {
@@ -75,11 +89,12 @@ function People({ s, v, pending }) {
         <div class="toolbar" style="margin:0"><div class="search"><${Icon} name="search" size=${16} /><input class="input" type="search" placeholder="Find someone" value=${q} onInput=${(e) => setQ(e.target.value)} aria-label="Find someone" /></div></div>
       </div>
       ${people.length ? html`<div class="table-wrap"><table class="data">
-        <thead><tr><th>Person</th><th>Teams</th><th>Admin</th><th>Access</th><th></th></tr></thead>
+        <thead><tr><th>Person</th><th>Title</th><th>Teams</th><th>Admin</th><th>Access</th><th></th></tr></thead>
         <tbody>${people.map((u) => {
           const self = u.uid === s.me.uid;
           return html`<tr key=${u.uid} style=${u.status === 'disabled' ? 'opacity:.6' : ''}>
             <td><div class="person"><${Avatar} user=${u} size=${32} /><div><b>${u.name}${self ? ' (you)' : ''}</b><small>${u.email}</small></div></div></td>
+            <td><${TitleField} u=${u} onSave=${(title) => upd(u, { title }, title ? `${u.name}’s title is now ${title}.` : `${u.name}’s title was removed.`)} /></td>
             <td><${TeamPicks} value=${u.teams ?? []} onChange=${(teams) => upd(u, { teams })} /></td>
             <td><label class="switch" style="padding:0" title=${self ? 'You can’t remove your own admin access' : ''}>
               <input type="checkbox" role="switch" checked=${!!u.isAdmin} disabled=${self} aria-label=${`Admin access for ${u.name}`}
@@ -90,7 +105,7 @@ function People({ s, v, pending }) {
             <td class="num">${!self && html`<button class="btn icon ghost" onClick=${() => remove(u)} aria-label=${`Remove ${u.name}`} title="Remove"><${Icon} name="trash" size=${16} /></button>`}</td>
           </tr>`;
         })}</tbody></table></div>` : html`<${Empty} title="Nobody matches" />`}
-      <p class="hint" style="margin-top:10px">Teams are each person’s usual roles. Changes apply right away on every project where nobody set their roles differently. To give someone different roles on one project, use Edit on that project’s page.</p>
+      <p class="hint" style="margin-top:10px">Titles, like Character Artist or Foley Artist, show next to people’s names around the portal. Teams are each person’s usual roles. Changes apply right away on every project where nobody set their roles differently. To give someone different roles on one project, use Edit on that project’s page.</p>
     </section>
   </div>`;
 }

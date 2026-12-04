@@ -33,6 +33,15 @@ export function viewer(s) {
 }
 
 export const isMember = (v, p) => !!p && (v.allProjects || (p.members ?? []).includes(v.uid));
+
+/** The project's lead edits it like an admin, except removing people, deleting it, and its Drive setup. */
+export const isLeadOf = (s, v, p) => !!p && !v.viewingAs && !!s.me && s.me.status === 'active'
+  && p.lead === s.me.uid && (p.members ?? []).includes(s.me.uid);
+/** Who can open a project's editor: admins (not while viewing as a role) and its lead. */
+export const canEditProject = (s, v, p) => (v.isAdmin && !v.viewingAs) || isLeadOf(s, v, p);
+
+/** "Name, Title" for tooltips and lists. */
+export const nameWithTitle = (u) => (u?.title ? `${u.name}, ${u.title}` : u?.name ?? 'Someone');
 export const isLive = (p) => LIVE_PROJECT.includes(p?.status);
 
 export function canSeeTask(s, v, t) {
@@ -52,15 +61,10 @@ function memo(s, key, fn) {
 export const visibleTasks = (s, v) => memo(s, `tasks:${v.uid}:${v.viewingAs}`, () =>
   Object.values(s.tasks).filter((t) => canSeeTask(s, v, t)));
 
-/** People this viewer can see: those who share a role with them, or a project. */
+/** People this viewer can see: everyone whose access is on, and anyone on a project with them. */
 export const visibleUsers = (s, v) => memo(s, `users:${v.uid}:${v.viewingAs}`, () => {
   const mine = Object.values(s.projects).filter((p) => isMember(v, p));
-  const sees = (u) => {
-    if (v.isAdmin || u.uid === v.uid) return true;
-    if (v.viewingAs) return u.status === 'active' && allRoles(s, u).includes(v.viewingAs);
-    return (u.status === 'active' && (u.teams ?? []).some((t) => (s.me?.teams ?? []).includes(t)))
-      || mine.some((p) => (p.members ?? []).includes(u.uid));
-  };
+  const sees = (u) => v.isAdmin || u.uid === v.uid || u.status === 'active' || mine.some((p) => (p.members ?? []).includes(u.uid));
   return Object.values(s.users).filter(sees).sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
 });
 

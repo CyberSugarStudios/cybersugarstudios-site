@@ -76,11 +76,10 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
       }, fail('projects')));
     }
 
-    // People: admins see everyone. Members see active people who share one of their usual roles, and
-    // everyone on the projects they're on (two queries, merged).
-    const teams = [...(me.teams ?? [])].sort();
+    // People: admins see everyone. Members see every active person, plus anyone on the projects they're on
+    // even if that person's access is off, so their name still shows on past work (two queries, merged).
     const mine = [...new Set(me.projectIds ?? [])].sort().slice(0, 30);
-    const usersKey = me.isAdmin ? 'all' : `${teams.join('|')}::${mine.join('|')}`;
+    const usersKey = me.isAdmin ? 'all' : `active::${mine.join('|')}`;
     if (usersKey !== keys.users) {
       keys.users = usersKey;
       stopWhere((k) => k.startsWith('users'));
@@ -92,7 +91,7 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
       if (me.isAdmin) {
         subs.set('users', fb.onSnapshot(fb.collection(db, 'users'), (snap) => { healthy(); setState({ users: withUid(docs(snap)), allPeople: true }); }, softFail('people', resetUsers)));
       } else {
-        if (teams.length) part('users:teams', fb.query(fb.collection(db, 'users'), fb.where('status', '==', 'active'), fb.where('teams', 'array-contains-any', teams)));
+        part('users:active', fb.query(fb.collection(db, 'users'), fb.where('status', '==', 'active')));
         if (mine.length) part('users:projects', fb.query(fb.collection(db, 'users'), fb.where('projectIds', 'array-contains-any', mine)));
         publishUsers();
       }
@@ -210,15 +209,22 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
       await fb.deleteDoc(fb.doc(db, 'projects', id));
     },
     // Joining or leaving also updates the person's own list of projects, which decides who they can see.
-    async joinProject(id) {
+    /** Joins a project with the roles picked for it (from the person's usual roles). */
+    async joinProject(id, roles) {
+      const me = getState().me;
+      const usual = me?.teams ?? [];
+      // Roles are stored only when they differ from the person's usual roles, like everywhere else.
+      const same = roles.length === usual.length && roles.every((r) => usual.includes(r));
       const batch = fb.writeBatch(db);
-      batch.update(fb.doc(db, 'projects', id), { members: fb.arrayUnion(uid()) });
+      batch.update(fb.doc(db, 'projects', id), { members: fb.arrayUnion(uid()), [`roles.${uid()}`]: same ? fb.deleteField() : roles });
       batch.update(fb.doc(db, 'users', uid()), { projectIds: fb.arrayUnion(id) });
       await batch.commit();
     },
     async leaveProject(id) {
+      // A lead who leaves gives up the lead spot too; an admin, or the next lead, picks someone else.
+      const wasLead = getState().projects[id]?.lead === uid();
       const batch = fb.writeBatch(db);
-      batch.update(fb.doc(db, 'projects', id), { members: fb.arrayRemove(uid()) });
+      batch.update(fb.doc(db, 'projects', id), { members: fb.arrayRemove(uid()), [`roles.${uid()}`]: fb.deleteField(), ...(wasLead ? { lead: fb.deleteField() } : {}) });
       batch.update(fb.doc(db, 'users', uid()), { projectIds: fb.arrayRemove(id) });
       await batch.commit();
     },

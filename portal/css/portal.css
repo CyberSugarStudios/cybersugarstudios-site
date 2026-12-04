@@ -112,7 +112,7 @@ p { margin: 0; }
 .menu { position: absolute; right: 16px; top: calc(var(--header-h) - 6px); background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 240px; padding: 6px; z-index: 40; }
 .menu .who { padding: 10px 12px 12px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
 .menu .who b { display: block; }
-.menu .who small { color: var(--muted); }
+.menu .who small { display: block; color: var(--muted); }
 .menu a, .menu button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; color: var(--text); text-decoration: none; padding: 9px 12px; border-radius: var(--radius-sm); cursor: pointer; font-weight: 500; }
 .menu a:hover, .menu button:hover { background: var(--surface-2); }
 
@@ -465,6 +465,7 @@ button.chip.pick:focus-visible { outline: 2px solid var(--accent); outline-offse
 .member-row.lead { border-color: var(--accent); }
 .member-row .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .member-row .who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.member-row .who small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .lead-toggle { color: var(--faint); }
 .lead-toggle.on { color: var(--accent); }
 .lead-toggle.on svg { fill: currentColor; }
@@ -515,6 +516,7 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .team-picks { display: flex; flex-wrap: wrap; gap: 6px; }
 .team-picks label { display: inline-flex; align-items: center; gap: 6px; font-size: .82rem; font-weight: 700; border: 1px solid var(--line-strong); border-radius: 999px; padding: 3px 10px 3px 6px; cursor: pointer; }
 .team-picks label.on { background: var(--pink-soft); border-color: var(--accent); }
+.title-input { min-width: 170px; }
 .team-picks input { margin: 0; accent-color: var(--brand-pink); }
 .person { display: flex; align-items: center; gap: 10px; min-width: 200px; }
 .person small { color: var(--muted); display: block; }

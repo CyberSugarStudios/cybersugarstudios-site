@@ -10,11 +10,14 @@ rules_version = '2';
 //   project (its `roles` map), or else their usual roles (their `teams`).
 // - Active members see a task only when they are on that project's team AND the task belongs
 //   to one of their roles there. Admins see everything.
-// - Active members see the profiles of people who share a usual role or a project with them.
-// - Only admins create, edit, reorder, and delete projects, set roles on them, delete tasks,
-//   approve people, change anyone's teams or admin access, and decide which tasks and
-//   checklist items need a file. Members can add or remove only themselves from a project's
-//   team (and the project from their own list of projects at the same time).
+// - Active members see everyone whose access is on, and anyone on a project with them.
+// - Only admins create, reorder, and delete projects, set up their Drive folders, delete tasks,
+//   approve people, change anyone's teams, title, or admin access, add project tags, and decide
+//   which tasks and checklist items need a file.
+// - A project's lead edits everything else on it: its details, people's roles there, adding
+//   people, and handing the lead to another member. Leads can't take anyone off the project.
+// - Members can add or remove only themselves from a project's team (and the project from their
+//   own list of projects at the same time). They join with roles picked from their usual ones.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -86,13 +89,50 @@ service cloud.firestore {
         && (t.status != 'done' || t.requiresFile == false || t.attachments.size() > 0);
     }
 
+    // Joining (with roles picked from my usual ones) or leaving (which can also drop my roles there, and
+    // gives up the lead spot if it was mine). Nobody else's roles may change. Roles an admin set for me
+    // there before may stay as they are.
     function selfMembershipChange() {
-      let before = resource.data.members.toSet();
-      let after = request.resource.data.members.toSet();
-      let self = [request.auth.uid].toSet();
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
-        && ((after == before.union(self) && resource.data.status != 'archived')
-            || after == before.difference(self));
+      let uid = request.auth.uid;
+      let b = resource.data;
+      let a = request.resource.data;
+      let before = b.members.toSet();
+      let after = a.members.toSet();
+      let self = [uid].toSet();
+      let rb = b.get('roles', {});
+      let ra = a.get('roles', {});
+      let mine = ra.get(uid, null);
+      return a.diff(b).affectedKeys().hasOnly(['members', 'roles', 'lead'])
+        && ra is map && ra.diff(rb).affectedKeys().hasOnly([uid])
+        && (mine == null || mine == rb.get(uid, null)
+            || (after == before.union(self) && mine is list && mine.size() > 0 && me().teams.hasAll(mine)))
+        && ((after == before.union(self) && b.status != 'archived'
+             && a.get('lead', null) == b.get('lead', null))
+            || (after == before.difference(self)
+             && (a.get('lead', null) == b.get('lead', null)
+                 || (b.get('lead', null) == uid && a.get('lead', null) == null))));
+    }
+
+    // Project tags admins have added (Admin → Project tags). Leads can only pick from these.
+    function orgTags() {
+      return exists(orgPath()) ? get(orgPath()).data.get('projectTags', []) : [];
+    }
+
+    // The project's lead edits it like an admin, except: they can't take anyone off the team, and
+    // its order, Drive setup, and record of who made it stay as they are. A lead can hand the lead
+    // spot to another member.
+    function leadEdit() {
+      let b = resource.data;
+      let a = request.resource.data;
+      return active() && b.get('lead', null) == request.auth.uid && request.auth.uid in b.members
+        && !a.diff(b).affectedKeys().hasAny(['order', 'createdBy', 'createdAt', 'driveFolderId',
+             'teamFolderIds', 'driveOwner', 'driveShares', 'driveFolderUrl', 'teamFolders'])
+        && a.name is string && a.name.size() > 0 && a.name.size() <= 120
+        && a.status in ['planning', 'active', 'paused', 'complete', 'archived']
+        && a.members is list && a.members.size() <= 200 && a.members.toSet().hasAll(b.members)
+        && a.get('roles', {}) is map
+        && a.get('lead', null) is string && a.lead in a.members
+        && a.get('tags', []) is list && a.get('tags', []).removeAll(b.get('tags', [])).hasOnly(orgTags());
     }
 
     match /config/{docId} {
@@ -100,11 +140,10 @@ service cloud.firestore {
       allow write: if admin();
     }
 
-    // An active person I share a usual role with, or anyone on a project I'm on.
+    // Anyone whose access is on, or anyone on a project I'm on (even if their access is now off).
     function canSeePerson(u) {
       return active()
-        && ((u.status == 'active' && u.teams.hasAny(me().teams))
-            || u.get('projectIds', []).hasAny(me().get('projectIds', [])));
+        && (u.status == 'active' || u.get('projectIds', []).hasAny(me().get('projectIds', [])));
     }
 
     // Joining or leaving a project also adds it to, or takes it off, the person's own list of
@@ -130,6 +169,12 @@ service cloud.firestore {
       return p == null || (p is string && p.size() <= 200000);
     }
 
+    // A person's title (like "Character Artist"), set by admins.
+    function titleOk() {
+      let t = request.resource.data.get('title', '');
+      return t is string && t.size() <= 60;
+    }
+
     match /users/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || admin() || canSeePerson(resource.data));
       allow list: if admin() || canSeePerson(resource.data);
@@ -144,8 +189,8 @@ service cloud.firestore {
         && photoOk();
 
       // People may change their own name, photo, settings, and planner, and their list of
-      // projects when they join or leave one, nothing else.
-      allow update: if (admin() && photoOk())
+      // projects when they join or leave one, nothing else. Titles are set by admins.
+      allow update: if (admin() && photoOk() && titleOk())
         || (signedIn() && request.auth.uid == uid
             && request.resource.data.diff(resource.data).affectedKeys()
                  .hasOnly(['name', 'photoURL', 'photoCustom', 'settings', 'plan', 'lastSeenAt', 'projectIds'])
@@ -157,7 +202,7 @@ service cloud.firestore {
     match /projects/{pid} {
       allow read: if active();
       allow create, delete: if admin();
-      allow update: if admin() || (active() && selfMembershipChange());
+      allow update: if admin() || (active() && selfMembershipChange()) || leadEdit();
     }
 
     match /tasks/{tid} {

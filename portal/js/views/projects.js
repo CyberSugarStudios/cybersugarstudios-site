@@ -1,11 +1,12 @@
-// Projects: every project with its charter, timeline, links, and files. Anyone can join a project's team;
-// admins create, edit, reorder, and delete projects, and set each person's roles on them.
+// Projects: every project with its charter, timeline, links, and files. Anyone can join a project's team,
+// picking their roles from their usual ones. Admins create, edit, reorder, and delete projects, and set
+// each person's roles on them. A project's lead can edit it too, but not take people off it or delete it.
 import { html, useState, useEffect } from '../../vendor/preact-htm.js';
 import { api } from '../store.js';
 import { PROJECT_STATUSES, TEAMS, TEAM_IDS, projectStatusLabel, isOpen, teamInfo, inTeamOrder } from '../lib/constants.js';
 import { today, fmtFull, diffDays } from '../lib/dates.js';
 import { rid, safeUrl, driveId, cx, andList, firstName } from '../lib/util.js';
-import { allProjectsSorted, visibleTasks, userOf, nameOf, isMember, isLive, rolesOn, projectPeople } from '../selectors.js';
+import { allProjectsSorted, visibleTasks, userOf, nameOf, isMember, isLive, rolesOn, projectPeople, canEditProject, nameWithTitle } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Progress, Empty, Seg, Switch, go } from '../ui/components.js';
 import { Modal, toast, toastError, confirmDialog } from '../ui/overlays.js';
@@ -83,24 +84,56 @@ export function ProjectsView({ s, v, route }) {
 
 function JoinButton({ s, v, p, size = '' }) {
   const [busy, setBusy] = useState(false);
+  const [joining, setJoining] = useState(false);
   if (v.viewingAs) return null;
   const member = (p.members ?? []).includes(v.uid);
   if (!member && !isLive(p)) return null;
-  const act = async () => {
-    if (member) {
-      const ok = await confirmDialog({ title: `Leave ${p.name}?`, body: 'You’ll stop seeing its tasks. Tasks assigned to you stay assigned. You can join again any time.', confirm: 'Leave project' });
-      if (!ok) return;
-    }
+  const leave = async () => {
+    const ok = await confirmDialog({ title: `Leave ${p.name}?`, confirm: 'Leave project', body: p.lead === v.uid
+      ? 'You’re the project lead. If you leave, the project won’t have a lead until an admin picks one. To hand the lead to someone else instead, use Edit first. Tasks assigned to you stay assigned.'
+      : 'You’ll stop seeing its tasks. Tasks assigned to you stay assigned. You can join again any time.' });
+    if (!ok) return;
+    setBusy(true);
+    try { await api().leaveProject(p.id); toast(`You left ${p.name}.`); } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+  return html`<button class=${cx('btn', size, member ? 'ghost' : 'primary')} onClick=${member ? leave : () => setJoining(true)} disabled=${busy}>
+    ${member ? 'Leave project' : html`<${Icon} name="plus" size=${16} />Join the team`}</button>
+    ${joining && html`<${JoinDialog} s=${s} p=${p} onClose=${() => setJoining(false)} />`}`;
+}
+
+// Joining a project: people pick which of their usual roles they'll work in there. Admins can pick any role.
+function JoinDialog({ s, p, onClose }) {
+  const me = s.me;
+  const options = me.isAdmin ? TEAM_IDS : inTeamOrder(me.teams ?? []);
+  const [roles, setRoles] = useState(() => (options.length === 1 ? [...options] : []));
+  const [busy, setBusy] = useState(false);
+  const folders = Object.keys(p.teamFolders ?? {}).length > 0;
+  const toggle = (r) => setRoles((xs) => (xs.includes(r) ? xs.filter((x) => x !== r) : inTeamOrder([...xs, r])));
+  const join = async (e) => {
+    e.preventDefault();
+    if (!roles.length) return;
     setBusy(true);
     try {
-      await (member ? api().leaveProject(p.id) : api().joinProject(p.id));
-      const roles = rolesOn(p, s.me);
-      toast(member ? `You left ${p.name}.` : roles.length ? `You joined ${p.name}. Its ${andList(roles)} tasks are now in Tasks.`
-        : `You joined ${p.name}. An admin will give you a role on it.`);
-    } catch (e) { toastError(e); } finally { setBusy(false); }
+      await api().joinProject(p.id, roles);
+      toast(`You joined ${p.name}. Its ${andList(roles)} tasks are now in Tasks.`);
+      onClose();
+    } catch (err) { toastError(err, 'You weren’t added to the project'); setBusy(false); }
   };
-  return html`<button class=${cx('btn', size, member ? 'ghost' : 'primary')} onClick=${act} disabled=${busy}>
-    ${member ? 'Leave project' : html`<${Icon} name="plus" size=${16} />Join the team`}</button>`;
+  return html`<${Modal} title=${`Join ${p.name}`} size="narrow" onClose=${onClose}>
+    <form onSubmit=${join}>
+      <div class="modal-body stack">
+        ${options.length ? html`<div class="field"><span id="join-roles">Your roles on this project</span>
+          <div class="role-picks" role="group" aria-labelledby="join-roles">${options.map((t) => html`<button type="button" key=${t}
+            class=${cx('chip tag pick', roles.includes(t) && 'on')} aria-pressed=${roles.includes(t)} onClick=${() => toggle(t)}>
+            <${Icon} name=${roles.includes(t) ? 'check' : teamInfo(t).icon} size=${12} />${t}</button>`)}</div>
+          <small>${`Pick at least one. You’ll see the project’s tasks for these roles${folders ? ', and their Drive folders' : ''}. `}${me.isAdmin
+            ? 'As an admin, you can pick any role.' : 'You can pick from your usual roles. The project lead or an admin can change them later.'}</small></div>`
+          : html`<p>You don’t have a role yet. An admin needs to give you one before you can join a project.</p>`}
+      </div>
+      <div class="modal-foot"><button type="button" class="btn ghost" onClick=${onClose}>Cancel</button>
+        <button class="btn primary" disabled=${busy || !roles.length}>${busy ? 'Joining…' : 'Join the team'}</button></div>
+    </form>
+  </${Modal}>`;
 }
 
 const TagChips = ({ tags }) => (tags ?? []).map((t) => html`<span key=${t} class="chip tag"><${Icon} name="tag" size=${11} />${t}</span>`);
@@ -120,7 +153,7 @@ function ProjectCard({ s, v, p, progress }) {
     ${(isMember(v, p)) && html`<div><${Progress} value=${Math.round(progress * 100)} total=${100} label="Your role’s tasks done" /><small class="muted">${Math.round(progress * 100)}% of ${v.isAdmin ? 'all' : 'your role’s'} tasks done</small></div>`}
     <div class="foot">
       <span class="row" style="gap:8px">
-        <span class="avatars">${people.slice(0, 6).map((u) => html`<${Avatar} key=${u.uid} user=${u} size=${26} primary=${u.uid === p.lead} title=${u.uid === p.lead ? `${u.name} (lead)` : u.name} />`)}</span>
+        <span class="avatars">${people.slice(0, 6).map((u) => html`<${Avatar} key=${u.uid} user=${u} size=${26} primary=${u.uid === p.lead} title=${u.uid === p.lead ? `${nameWithTitle(u)} (lead)` : undefined} />`)}</span>
         <small class="muted">${(p.members ?? []).length} ${(p.members ?? []).length === 1 ? 'person' : 'people'}</small>
       </span>
       <span class="row" style="gap:6px">
@@ -134,6 +167,7 @@ function ProjectCard({ s, v, p, progress }) {
 function ProjectDetail({ s, v, p, onEdit }) {
   const now = today();
   const admin = v.isAdmin && !v.viewingAs;
+  const canEdit = canEditProject(s, v, p);
   const member = isMember(v, p);
   const tasks = visibleTasks(s, v).filter((t) => t.projectId === p.id);
   const people = projectPeople(s, p);
@@ -168,14 +202,14 @@ function ProjectDetail({ s, v, p, onEdit }) {
         ${member && html`<a class="btn secondary" href=${`#/tasks/${encodeURIComponent(p.id)}`}><${Icon} name="tasks" size=${16} />Tasks</a>
           <a class="btn secondary" href=${`#/tasks/${encodeURIComponent(p.id)}/gantt`}><${Icon} name="gantt" size=${16} />Gantt</a>`}
         <${JoinButton} s=${s} v=${v} p=${p} />
-        ${admin && html`<button class="btn secondary" onClick=${onEdit}><${Icon} name="edit" size=${16} />Edit</button>
-          <button class="btn danger" onClick=${del}><${Icon} name="trash" size=${16} />Delete</button>`}
+        ${canEdit && html`<button class="btn secondary" onClick=${onEdit}><${Icon} name="edit" size=${16} />Edit</button>`}
+        ${admin && html`<button class="btn danger" onClick=${del}><${Icon} name="trash" size=${16} />Delete</button>`}
       </div>
     </div>
     <div class="grid dash">
       <div class="stack">
         <section class="card"><h2>Project charter</h2>
-          ${p.description ? html`<p style="white-space:pre-wrap">${p.description}</p>` : html`<p class="muted">No description yet.${admin ? ' Add one with Edit.' : ''}</p>`}
+          ${p.description ? html`<p style="white-space:pre-wrap">${p.description}</p>` : html`<p class="muted">No description yet.${canEdit ? ' Add one with Edit.' : ''}</p>`}
           ${charter.length > 0 && html`<dl class="charter">${charter.map((c) => html`<div key=${c.key}><dt>${c.label}</dt><dd>${p[c.key]}</dd></div>`)}</dl>`}
         </section>
         <section class="card"><h2>Timeline</h2>
@@ -187,7 +221,7 @@ function ProjectDetail({ s, v, p, onEdit }) {
         </section>
       </div>
       <div class="stack">
-        ${(links.length > 0 || admin) && html`<section class="card"><h2>Game links</h2>
+        ${(links.length > 0 || canEdit) && html`<section class="card"><h2>Game links</h2>
           ${links.length ? html`<div class="linklist">${links.map((l) => html`<a key=${l.id} href=${l.url} target="_blank" rel="noopener">
             <${Icon} name="external" />${l.title}<small class="muted host">${hostOf(l.url)}</small></a>`)}</div>`
             : html`<p class="muted">No links yet. Add store pages, demos, and builds with Edit.</p>`}
@@ -208,7 +242,7 @@ function ProjectDetail({ s, v, p, onEdit }) {
             const roles = rolesOn(p, u);
             return html`<div class=${cx('person', isLead && 'lead')} key=${u.uid}><${Avatar} user=${u} size=${32} primary=${isLead} />
               <div class="grow"><div class="row" style="gap:6px;flex-wrap:wrap"><b>${u.name}</b>${isLead && html`<span class="chip lead"><${Icon} name="star" size=${11} />Lead</span>`}</div>
-                <small class="muted">${roles.join(', ') || 'No role yet'}</small></div></div>`;
+                <small class="muted">${[u.title, roles.join(', ') || 'No role yet'].filter(Boolean).join(' · ')}</small></div></div>`;
           })}</div>
           ${lead && html`<p class="hint" style="margin-top:10px">Questions about ${p.name}? Start with ${firstName(lead.name)}, the project lead.</p>`}`
           : html`<p class="muted">Nobody has joined yet.</p>`}
@@ -306,11 +340,15 @@ function ProjectReorder({ projects, onDone }) {
     <div class="stack">${group('live', 'Active')}${group('done', 'Finished')}</div>`;
 }
 
+// Admins edit everything. A project's lead edits it too, except: they can't take people who were already
+// on the team off it, add new tags, or change its Drive folders.
 function ProjectEditor({ s, p, onClose }) {
   const isNew = !p.id;
+  const asAdmin = !!s.me.isAdmin;
   const auto = autoDriveAvailable();
   const portalFolder = isPortalFolder(p);
   const knownTags = s.config.projectTags ?? [];
+  const onTeam = new Set(p.members ?? []);
   const [d, setD] = useState(() => ({
     name: p.name ?? '', description: p.description ?? '', status: p.status ?? 'planning', startDate: p.startDate ?? '', endDate: p.endDate ?? '',
     ...Object.fromEntries(CHARTER.map((c) => [c.key, p[c.key] ?? ''])),
@@ -325,7 +363,7 @@ function ProjectEditor({ s, p, onClose }) {
   }));
   // New projects get portal-made Drive folders unless this is turned off. Pasted links are the fallback.
   const [makeFolder, setMakeFolder] = useState(isNew && auto);
-  const [manualLinks, setManualLinks] = useState(!portalFolder && !(isNew && auto));
+  const [manualLinks, setManualLinks] = useState(asAdmin && !portalFolder && !(isNew && auto));
   const [newTag, setNewTag] = useState('');
   const [busy, setBusy] = useState('');
   const set = (patch) => setD((x) => ({ ...x, ...patch }));
@@ -333,6 +371,7 @@ function ProjectEditor({ s, p, onClose }) {
   const memberRows = d.members.map((uid) => s.users[uid]).filter(Boolean).sort(byName);
   const addable = Object.values(s.users).filter((u) => u.status === 'active' && !d.members.includes(u.uid)).sort(byName);
   const allTags = [...new Set([...knownTags, ...(p.tags ?? []), ...d.tags])];
+  const handingOver = !asAdmin && d.lead !== s.me.uid;
   useEffect(() => { if (auto) preloadDrive(); }, []);
 
   const addMember = (uid) => {
@@ -343,7 +382,8 @@ function ProjectEditor({ s, p, onClose }) {
   const removeMember = (uid) => setD((x) => {
     const roles = { ...x.roles };
     delete roles[uid];
-    return { ...x, members: x.members.filter((m) => m !== uid), roles, lead: x.lead === uid ? null : x.lead };
+    // A lead can only remove people they just added. If one of them was about to become lead, it stays with the lead.
+    return { ...x, members: x.members.filter((m) => m !== uid), roles, lead: x.lead === uid ? (asAdmin ? null : s.me.uid) : x.lead };
   });
   const toggleRole = (uid, role) => setD((x) => {
     const have = x.roles[uid] ?? [];
@@ -398,10 +438,17 @@ function ProjectEditor({ s, p, onClose }) {
       if (portalFolder) Object.assign(data, { driveFolderId: null, teamFolderIds: null, driveOwner: null, driveShares: null });
     }
     // Drive changes this save needs. Google's sign-in window must open in this click, before any await.
-    const mine = auto && portalFolder && !manualLinks && p.driveOwner === s.me.uid;
+    const mine = asAdmin && auto && portalFolder && !manualLinks && p.driveOwner === s.me.uid;
     const sharing = mine && pendingCount(accessChanges({ ...p, members: data.members, roles: data.roles }, s)) > 0;
     const driveWork = isNew ? makeFolder : mine && (data.name !== p.name || sharing);
     const tokP = driveWork ? connectDrive() : null;
+    if (handingOver) {
+      const next = nameOf(s, data.lead);
+      confirmDialog({ title: `Make ${next} the project lead?`, confirm: 'Hand over the lead',
+        body: `You’ll stay on the team, but after this only ${firstName(next)} and admins can edit ${data.name}.` })
+        .then((ok) => { if (ok) finish(data, tokP); });
+      return;
+    }
     finish(data, tokP);
   };
 
@@ -413,7 +460,7 @@ function ProjectEditor({ s, p, onClose }) {
       else await api().updateProject(p.id, data);
     } catch (err) { toastError(err, 'The project wasn’t saved'); setBusy(''); return; }
     const added = data.tags.filter((t) => !knownTags.includes(t));
-    if (added.length) {
+    if (added.length && asAdmin) {
       try { await api().updateConfig({ projectTags: [...knownTags, ...added] }); } catch (err) { toastError(err, 'The new tag wasn’t added to the tag list'); }
     }
     let failed = [];
@@ -429,7 +476,7 @@ function ProjectEditor({ s, p, onClose }) {
           : `The project was saved, but its Drive folder wasn’t updated. ${err.message}`, 'error');
       }
     }
-    if (!tokP || driveOk) toast(isNew ? `${data.name} created${driveOk ? ', with its Drive folders' : ''}.` : 'Project saved.');
+    if (!tokP || driveOk) toast(isNew ? `${data.name} created${driveOk ? ', with its Drive folders' : ''}.` : handingOver ? `Project saved. ${nameOf(s, data.lead)} is now the project lead.` : 'Project saved.');
     if (failed.length) toast(describeFailures(failed), 'error');
     onClose();
     if (isNew) go(`#/projects/${encodeURIComponent(id)}`);
@@ -455,7 +502,13 @@ function ProjectEditor({ s, p, onClose }) {
     </details>`;
 
   let driveFields;
-  if (isNew && auto) {
+  if (!asAdmin) {
+    const owner = isPortalFolder(p) ? folderOwnerName(s, p) : null;
+    driveFields = html`<div class="field"><span>Drive</span>
+      <p class="muted">${p.driveFolderUrl
+        ? `Only admins change this project’s Drive folders.${owner ? ` People you add get their roles’ folders the next time ${owner} uses the portal.` : ''}`
+        : 'Only admins set up a project’s Drive folders.'}</p></div>`;
+  } else if (isNew && auto) {
     driveFields = html`<div class="field"><span>Drive</span>
       <${Switch} checked=${makeFolder} onChange=${(on) => { setMakeFolder(on); setManualLinks(!on); }} title="Create a Drive folder for this project">
         Makes a folder in your Google Drive with a subfolder for each role and links them here. Each member gets their roles’ folders, and admins get the whole folder. People who join later get access too.</${Switch}></div>
@@ -482,10 +535,11 @@ function ProjectEditor({ s, p, onClose }) {
         <div class="field"><span>Tags</span>
           <div class="tag-picks">${allTags.map((t) => html`<button type="button" key=${t} class=${cx('chip tag pick', d.tags.includes(t) && 'on')}
             aria-pressed=${d.tags.includes(t)} onClick=${() => toggleTag(t)}><${Icon} name=${d.tags.includes(t) ? 'check' : 'tag'} size=${12} />${t}</button>`)}
-            <span class="new-tag"><input class="input" placeholder="New tag" maxlength="30" value=${newTag} aria-label="New tag name"
+            ${!asAdmin && !allTags.length && html`<span class="muted">No tags yet.</span>`}
+            ${asAdmin && html`<span class="new-tag"><input class="input" placeholder="New tag" maxlength="30" value=${newTag} aria-label="New tag name"
               onInput=${(e) => setNewTag(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }} />
-              <button type="button" class="btn sm secondary" onClick=${addTag} disabled=${!newTag.trim()}>Add</button></span></div>
-          <small>New tags join the tag list for every project.</small></div>
+              <button type="button" class="btn sm secondary" onClick=${addTag} disabled=${!newTag.trim()}>Add</button></span>`}</div>
+          <small>${asAdmin ? 'New tags join the tag list for every project.' : 'Admins make the tag list.'}</small></div>
 
         <h3 class="form-section">Charter</h3>
         <label class="field"><span>Description</span><textarea class="input" rows="3" value=${d.description} onInput=${(e) => set({ description: e.target.value })} /></label>
@@ -504,12 +558,13 @@ function ProjectEditor({ s, p, onClose }) {
             const isLead = d.lead === u.uid;
             const roles = d.roles[u.uid] ?? [];
             return html`<div class=${cx('member-row', isLead && 'lead')} key=${u.uid}>
-              <div class="who"><${Avatar} user=${u} size=${28} /><b>${u.name}</b>${isLead && html`<span class="chip lead"><${Icon} name="star" size=${11} />Lead</span>`}
+              <div class="who"><${Avatar} user=${u} size=${28} /><b>${u.name}</b>${u.title && html`<small class="muted">${u.title}</small>`}${isLead && html`<span class="chip lead"><${Icon} name="star" size=${11} />Lead</span>`}
                 <span class="grow" />
                 <button type="button" class=${cx('btn icon ghost lead-toggle', isLead && 'on')} aria-pressed=${isLead}
-                  onClick=${() => set({ lead: isLead ? null : u.uid })} title=${isLead ? 'Project lead' : 'Make project lead'}
+                  onClick=${() => { if (!isLead) set({ lead: u.uid }); else if (asAdmin) set({ lead: null }); }}
+                  title=${isLead ? 'Project lead' : 'Make project lead'}
                   aria-label=${isLead ? `${u.name} is the project lead` : `Make ${u.name} the project lead`}><${Icon} name="star" size=${16} /></button>
-                <button type="button" class="btn icon ghost" onClick=${() => removeMember(u.uid)} aria-label=${`Remove ${u.name} from the project`}><${Icon} name="x" size=${16} /></button></div>
+                ${(asAdmin || !onTeam.has(u.uid)) && html`<button type="button" class="btn icon ghost" onClick=${() => removeMember(u.uid)} aria-label=${`Remove ${u.name} from the project`}><${Icon} name="x" size=${16} /></button>`}</div>
               <div class="role-picks" role="group" aria-label=${`${u.name}’s roles on this project`}>${TEAM_IDS.map((t) => html`<button type="button" key=${t}
                 class=${cx('chip tag pick', roles.includes(t) && 'on')} aria-pressed=${roles.includes(t)} onClick=${() => toggleRole(u.uid, t)}>
                 <${Icon} name=${teamInfo(t).icon} size=${12} />${t}</button>`)}</div>
@@ -517,8 +572,10 @@ function ProjectEditor({ s, p, onClose }) {
           })}
           ${!memberRows.length && html`<p class="muted">Nobody is on this project yet.</p>`}</div>
           ${addable.length > 0 && html`<select class="input add-person" value="" aria-label="Add a person to the project" onChange=${(e) => { addMember(e.target.value); e.target.value = ''; }}>
-            <option value="">Add a person…</option>${addable.map((u) => html`<option key=${u.uid} value=${u.uid}>${u.name}${(u.teams ?? []).length ? ` (${u.teams.join(', ')})` : ''}</option>`)}</select>`}
-          <small>Roles decide which tasks${folderFollows ? ' and Drive folders' : ''} each person gets on this project. They start as each person’s usual roles. The star marks the project lead, who’s listed first so people know who to ask. People can also join or leave on their own, and join with their usual roles.</small></div>
+            <option value="">Add a person…</option>${addable.map((u) => html`<option key=${u.uid} value=${u.uid}>${u.name}${u.title ? `, ${u.title}` : ''}${(u.teams ?? []).length ? ` (${u.teams.join(', ')})` : ''}</option>`)}</select>`}
+          <small>${asAdmin
+            ? `Roles decide which tasks${folderFollows ? ' and Drive folders' : ''} each person gets on this project. They start as each person’s usual roles. The star marks the project lead, who can edit the project too and is listed first so people know who to ask. People can also join or leave on their own, picking from their usual roles.`
+            : `Roles decide which tasks${portalFolder ? ' and Drive folders' : ''} each person gets on this project. People you add start with their usual roles. Only admins can take someone off the project. To hand the lead to someone else, select the star next to their name.`}</small></div>
 
         <h3 class="form-section">Links and files</h3>
         <div class="field"><span>Game links</span><div class="edit-list">

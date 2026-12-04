@@ -5,19 +5,19 @@ import { DEFAULT_CONFIG, DEFAULT_SETTINGS } from '../lib/constants.js';
 import { today, addDays } from '../lib/dates.js';
 import { rid, storageGet, storageSet } from '../lib/util.js';
 
-const KEY = 'csPortalDemo:v2';
+const KEY = 'csPortalDemo:v3';
 const SESSION = 'csPortalDemo:who';
 
 export const DEMO_PEOPLE = [
-  { uid: 'd-morgan', name: 'Morgan Reyes', teams: ['Business Administration'], isAdmin: true, blurb: 'Admin · Business Administration' },
-  { uid: 'd-ivy', name: 'Ivy Chen', teams: ['Artist'], blurb: 'Artist' },
-  { uid: 'd-theo', name: 'Theo Park', teams: ['Artist'], blurb: 'Artist (animation)' },
-  { uid: 'd-rosa', name: 'Rosa Diaz', teams: ['Artist'], blurb: 'Artist (backgrounds)' },
+  { uid: 'd-morgan', name: 'Morgan Reyes', teams: ['Business Administration'], isAdmin: true, title: 'Producer', blurb: 'Admin · Business Administration' },
+  { uid: 'd-ivy', name: 'Ivy Chen', teams: ['Artist'], title: 'Character Artist', blurb: 'Artist · Lead on Interim' },
+  { uid: 'd-theo', name: 'Theo Park', teams: ['Artist'], title: 'Character Animator', blurb: 'Artist' },
+  { uid: 'd-rosa', name: 'Rosa Diaz', teams: ['Artist'], title: 'Background Artist', blurb: 'Artist' },
   { uid: 'd-sam', name: 'Sam Okafor', teams: ['Voice Actor'], blurb: 'Voice Actor' },
-  { uid: 'd-lena', name: 'Lena Fischer', teams: ['Musician'], blurb: 'Musician' },
-  { uid: 'd-kai', name: 'Kai Nakamura', teams: ['Audio'], blurb: 'Audio (foley)' },
-  { uid: 'd-jules', name: 'Jules Moreau', teams: ['Writer', 'Business Administration'], blurb: 'Writer and Business Administration' },
-  { uid: 'd-dev', name: 'Dev Patel', teams: ['Programmer'], blurb: 'Programmer' },
+  { uid: 'd-lena', name: 'Lena Fischer', teams: ['Musician'], title: 'Composer', blurb: 'Musician' },
+  { uid: 'd-kai', name: 'Kai Nakamura', teams: ['Audio'], title: 'Foley Artist', blurb: 'Audio' },
+  { uid: 'd-jules', name: 'Jules Moreau', teams: ['Writer', 'Business Administration'], title: 'Narrative Designer', blurb: 'Writer and Business Administration' },
+  { uid: 'd-dev', name: 'Dev Patel', teams: ['Programmer'], title: 'Gameplay Programmer', blurb: 'Programmer' },
 ];
 
 function seed() {
@@ -28,7 +28,7 @@ function seed() {
 
   const users = Object.fromEntries(DEMO_PEOPLE.map((p) => [p.uid, {
     uid: p.uid, name: p.name, email: `${p.name.split(' ')[0].toLowerCase()}@example.com`, photoURL: null,
-    status: 'active', teams: p.teams, isAdmin: !!p.isAdmin, settings: structuredClone(DEFAULT_SETTINGS), plan: {}, createdAt: ago(90),
+    status: 'active', teams: p.teams, isAdmin: !!p.isAdmin, title: p.title ?? '', settings: structuredClone(DEFAULT_SETTINGS), plan: {}, createdAt: ago(90),
   }]));
   users['d-nora'] = {
     uid: 'd-nora', name: 'Nora Quinn', email: 'nora@example.com', photoURL: null, status: 'pending', teams: [],
@@ -186,8 +186,22 @@ export function createDemoBackend(store) {
       for (const t of Object.values(db.tasks)) if (t.projectId === id) delete db.tasks[t.id];
       delete db.projects[id]; commit();
     },
-    async joinProject(id) { const p = db.projects[id]; if (!p.members.includes(who)) p.members = [...p.members, who]; commit(); },
-    async leaveProject(id) { const p = db.projects[id]; p.members = p.members.filter((u) => u !== who); commit(); },
+    async joinProject(id, roles) {
+      const p = db.projects[id];
+      const usual = db.users[who].teams ?? [];
+      const rest = { ...(p.roles ?? {}) };
+      delete rest[who];
+      const same = roles.length === usual.length && roles.every((r) => usual.includes(r));
+      db.projects[id] = { ...p, members: p.members.includes(who) ? p.members : [...p.members, who], roles: same ? rest : { ...rest, [who]: roles } };
+      commit();
+    },
+    async leaveProject(id) {
+      const p = db.projects[id];
+      const roles = { ...(p.roles ?? {}) };
+      delete roles[who];
+      db.projects[id] = { ...p, members: p.members.filter((u) => u !== who), roles, lead: p.lead === who ? null : p.lead };
+      commit();
+    },
     async reorderProjects(ids) { ids.forEach((id, i) => { if (db.projects[id]) db.projects[id] = { ...db.projects[id], order: i }; }); commit(); },
     async syncProjectIds(changes) { for (const c of changes) if (db.users[c.uid]) db.users[c.uid] = { ...db.users[c.uid], projectIds: c.projectIds }; commit(); },
     async useGooglePhoto() { db.users[who] = { ...db.users[who], photoURL: null, photoCustom: false }; commit(); },

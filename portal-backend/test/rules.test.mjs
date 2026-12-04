@@ -5,7 +5,7 @@ import {
   initializeTestEnvironment, assertSucceeds, assertFails,
 } from '@firebase/rules-unit-testing';
 import {
-  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, writeBatch,
+  doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, arrayUnion, arrayRemove, writeBatch, deleteField,
 } from 'firebase/firestore';
 
 let env;
@@ -85,12 +85,19 @@ test('people in several teams see each of their teams\' tasks', async () => {
   await assertSucceeds(getDocs(query(collection(db, 'tasks'), where('projectId', '==', 'p2'), where('team', 'in', ['Artist', 'Audio']))));
 });
 
-test('members see the profiles of people who share a role or a project with them', async () => {
+test('members see everyone whose access is on, and anyone on a project with them', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'users/dan'), user('dan', ['Writer'], { status: 'disabled', projectIds: ['p1'] }));
+    await setDoc(doc(ctx.firestore(), 'users/eve'), user('eve', ['Artist'], { status: 'disabled', projectIds: ['p2'] }));
+  });
   const db = as('ari');
-  await assertSucceeds(getDoc(doc(db, 'users/ava')));   // both Artists
-  await assertSucceeds(getDoc(doc(db, 'users/wes')));   // both on p1
-  await assertFails(getDoc(doc(db, 'users/zed')));      // nothing in common
-  await assertSucceeds(getDocs(query(collection(db, 'users'), where('status', '==', 'active'), where('teams', 'array-contains-any', ['Artist']))));
+  await assertSucceeds(getDoc(doc(db, 'users/ava')));
+  await assertSucceeds(getDoc(doc(db, 'users/zed')));   // nothing in common, but active
+  await assertSucceeds(getDoc(doc(db, 'users/dan')));   // access off, but on p1 with ari
+  await assertFails(getDoc(doc(db, 'users/eve')));      // access off, and not on a project with ari
+  await assertFails(getDoc(doc(db, 'users/pat')));      // still waiting for approval
+  await assertSucceeds(getDocs(query(collection(db, 'users'), where('status', '==', 'active'))));
+  await assertFails(getDocs(query(collection(db, 'users'), where('status', '==', 'disabled'))));
   await assertSucceeds(getDocs(query(collection(db, 'users'), where('projectIds', 'array-contains-any', ['p1']))));
   await assertFails(getDocs(query(collection(db, 'users'), where('projectIds', 'array-contains-any', ['p2']))));
   await assertFails(getDocs(query(collection(db, 'users'), where('projectIds', 'array-contains-any', ['p1', 'p2']))));
@@ -107,7 +114,80 @@ test('members can change their own settings but not their teams, status, or admi
   await assertFails(updateDoc(doc(db, 'users/ari'), { teams: ['Artist', 'Writer'] }));
   await assertFails(updateDoc(doc(db, 'users/ari'), { isAdmin: true }));
   await assertFails(updateDoc(doc(db, 'users/ari'), { status: 'disabled' }));
+  await assertFails(updateDoc(doc(db, 'users/ari'), { title: 'Art Director' }));
   await assertFails(updateDoc(doc(db, 'users/ava'), { settings: { theme: 'light' } }));
+});
+
+test('only admins set people\'s titles', async () => {
+  const db = as('boss');
+  await assertSucceeds(updateDoc(doc(db, 'users/ari'), { title: 'Character Artist' }));
+  await assertSucceeds(updateDoc(doc(db, 'users/ari'), { title: '' }));
+  await assertFails(updateDoc(doc(db, 'users/ari'), { title: 'x'.repeat(61) }));
+  await assertFails(updateDoc(doc(db, 'users/ari'), { title: 7 }));
+  await assertFails(updateDoc(doc(as('wes'), 'users/ari'), { title: 'Intern' }));
+});
+
+test('people join with roles picked from their usual ones', async () => {
+  const joinWith = (uid, pid, roles) => {
+    const db = as(uid);
+    const b = writeBatch(db);
+    b.update(doc(db, 'projects', pid), { members: arrayUnion(uid), [`roles.${uid}`]: roles ?? deleteField() });
+    b.update(doc(db, 'users', uid), { projectIds: arrayUnion(pid) });
+    return b.commit();
+  };
+  await assertFails(joinWith('zed', 'p1', ['Artist']));            // not one of zed's usual roles
+  await assertFails(joinWith('zed', 'p1', []));                    // needs at least one
+  await assertSucceeds(joinWith('ava', 'p1', ['Audio']));          // one of ava's two
+  await assertFails(getDoc(doc(as('ava'), 'tasks/t1')));          // an Artist task: ava picked Audio here
+  await assertSucceeds(joinWith('zed', 'p1'));                     // usual roles: nothing stored
+  // Someone joining can't change anyone else's roles, or who leads.
+  await assertFails(updateDoc(doc(as('wes'), 'projects/p2'), { members: arrayUnion('wes'), roles: { wes: ['Writer'], ava: ['Writer'] } }));
+  await assertFails(updateDoc(doc(as('wes'), 'projects/p2'), { members: arrayUnion('wes'), lead: 'wes' }));
+  // Leaving drops their roles there.
+  const db = as('ava');
+  const leave = writeBatch(db);
+  leave.update(doc(db, 'projects/p1'), { members: arrayRemove('ava'), 'roles.ava': deleteField() });
+  leave.update(doc(db, 'users/ava'), { projectIds: arrayRemove('p1') });
+  await assertSucceeds(leave.commit());
+});
+
+test('a project lead edits the project, but can\'t take people off it or delete it', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), 'projects/p1'), { lead: 'ari', order: 3, tags: ['Video game'], driveFolderUrl: 'https://drive.google.com/x' });
+    await setDoc(doc(ctx.firestore(), 'config/org'), { projectTags: ['Video game', 'Board game'] });
+  });
+  const db = as('ari');
+  const p1 = doc(db, 'projects/p1');
+  await assertSucceeds(updateDoc(p1, { description: 'A narrative puzzle game', genre: 'Puzzle', status: 'paused' }));
+  await assertSucceeds(updateDoc(p1, { roles: { wes: ['Writer', 'Audio'] } }));
+  await assertSucceeds(updateDoc(p1, { members: arrayUnion('zed'), roles: { wes: ['Writer', 'Audio'], zed: ['Musician'] } }));
+  await assertSucceeds(updateDoc(p1, { tags: ['Video game', 'Board game'] }));
+  await assertFails(updateDoc(p1, { tags: ['Video game', 'Board game', 'Brand new'] }));   // only admins add tags
+  await assertFails(updateDoc(p1, { members: arrayRemove('wes') }));
+  await assertFails(deleteDoc(p1));
+  await assertFails(updateDoc(p1, { order: 0 }));
+  await assertFails(updateDoc(p1, { driveFolderUrl: 'https://drive.google.com/y' }));
+  await assertFails(updateDoc(p1, { driveShares: { ari: 'x' } }));
+  await assertFails(updateDoc(p1, { name: '' }));
+  await assertFails(updateDoc(p1, { lead: null }));
+  await assertFails(updateDoc(p1, { lead: 'ava' }));                // not on the team
+  await assertFails(updateDoc(doc(as('wes'), 'projects/p1'), { description: 'not the lead' }));
+  await assertFails(updateDoc(doc(as('ari'), 'projects/p2'), { description: 'not ari\'s project' }));
+  // Handing over the lead.
+  await assertSucceeds(updateDoc(p1, { lead: 'wes' }));
+  await assertFails(updateDoc(p1, { description: 'ari is no longer the lead' }));
+  await assertSucceeds(updateDoc(doc(as('wes'), 'projects/p1'), { description: 'wes leads now' }));
+  // A lead whose access is turned off can't edit.
+  await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/wes'), { status: 'disabled' }));
+  await assertFails(updateDoc(doc(as('wes'), 'projects/p1'), { description: 'access off' }));
+});
+
+test('a lead who leaves gives up the lead spot', async () => {
+  await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'projects/p1'), { lead: 'ari' }));
+  const db = as('ari');
+  await assertFails(updateDoc(doc(as('wes'), 'projects/p1'), { members: arrayRemove('wes'), lead: deleteField() }));  // not wes's to give up
+  await assertFails(updateDoc(doc(db, 'projects/p1'), { members: arrayRemove('ari'), lead: 'wes' }));
+  await assertSucceeds(updateDoc(doc(db, 'projects/p1'), { members: arrayRemove('ari'), lead: deleteField() }));
 });
 
 test('joining or leaving a project updates the person\'s own list of projects, and nothing else can', async () => {

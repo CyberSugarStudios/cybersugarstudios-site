@@ -86,11 +86,14 @@ export function SettingsView({ s, v }) {
               <input class="input" defaultValue=${me.name} onBlur=${(e) => saveName(e.target.value.trim())} onKeyDown=${(e) => { if (e.key === 'Enter') e.target.blur(); }} /></label>
             <p class="muted">${me.email}</p>
             <${PhotoControls} s=${s} me=${me} />
+            <div class="field"><span>Title</span>
+              <p>${me.title || html`<span class="muted">None yet</span>`}</p>
+              <small>Admins set titles. Yours shows next to your name around the portal.</small></div>
             <div class="field"><span>Roles</span>
               <p><b>Usual:</b> ${(me.teams ?? []).join(', ') || 'None yet'}${me.isAdmin ? ' · Admin' : ''}</p>
               ${myProjects.length > 0 && html`<ul class="role-list">${myProjects.map((p) => html`<li key=${p.id}>
                 <a href=${`#/projects/${encodeURIComponent(p.id)}`}>${p.name}</a>${`: ${rolesOn(p, me).join(', ') || 'No role yet'}`}${p.roles?.[me.uid] ? '' : html` <span class="faint">(usual)</span>`}</li>`)}</ul>`}
-              <small>Admins set your usual roles, and can give you different ones on a project.</small></div>
+              <small>Admins set your usual roles. When you join a project, you pick which of them you’ll work in there. The project’s lead or an admin can change that later.</small></div>
           </div>
         </div>
       </section>

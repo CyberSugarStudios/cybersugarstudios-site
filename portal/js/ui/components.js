@@ -9,7 +9,7 @@ export function Avatar({ user, size = 28, primary = false, title }) {
   const url = user?.photoURL;
   const [broken, setBroken] = useState('');           // a photo that didn't load (an old Google link, say): show initials
   return html`<span class=${cx('avatar', hashColor(user?.uid ?? name), primary && 'primary')}
-    style=${`width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px`} title=${title ?? name}>
+    style=${`width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px`} title=${title ?? (user?.title ? `${name}, ${user.title}` : name)}>
     ${url && broken !== url ? html`<img src=${url} alt="" referrerpolicy="no-referrer" loading="lazy" onError=${() => setBroken(url)} />` : initials(name)}
   </span>`;
 }

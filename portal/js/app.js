@@ -1,5 +1,5 @@
 import { html, useState, useEffect } from '../vendor/preact-htm.js';
-import { useAppState, setState, api } from './store.js';
+import { useAppState, setState, getState, api } from './store.js';
 import { viewer, nameOf } from './selectors.js';
 import { TEAMS, settingsOf } from './lib/constants.js';
 import { Icon } from './ui/icons.js';
@@ -92,6 +92,15 @@ function projectIdChanges(s) {
 }
 let syncingIds = false;
 
+// Members: a project lead can add people, but only the person themself (or an admin) can update
+// their list of projects. So when someone was added to a project, they add it to their own list.
+function myMissingProject(s) {
+  const me = s.me;
+  if (!me || me.isAdmin || me.status !== 'active') return null;
+  const have = me.projectIds ?? [];
+  return Object.values(s.projects).find((p) => (p.members ?? []).includes(me.uid) && !have.includes(p.id))?.id ?? null;
+}
+
 let background = null;          // the page behind an open task
 let openedInApp = false;
 
@@ -136,6 +145,19 @@ function Shell({ s, route }) {
     syncingIds = true;
     api().syncProjectIds(changes).catch((e) => console.warn('Couldn’t update project lists', e)).finally(() => { syncingIds = false; });
   }, [s.projects, s.users, s.allPeople]);
+  useEffect(() => {
+    if (!myMissingProject(s)) return undefined;
+    // Wait a moment: joining updates both at once, and that write may still be on its way.
+    const timer = setTimeout(() => {
+      const now = getState();
+      const missing = myMissingProject(now);
+      if (!missing || syncingIds) return;
+      syncingIds = true;
+      api().updateMe({ projectIds: [...(now.me.projectIds ?? []), missing] })
+        .catch((e) => console.warn('Couldn’t update your project list', e)).finally(() => { syncingIds = false; });
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [s.projects, s.me]);
 
   const closeTask = () => {
     if (openedInApp && background) history.back();
@@ -183,7 +205,7 @@ function Shell({ s, route }) {
         </div>
       </div>
       ${menu && html`<div class="menu" role="menu">
-        <div class="who"><b>${me.name}</b><small>${me.email}</small><br />
+        <div class="who"><b>${me.name}</b>${me.title && html`<small>${me.title}</small>`}<small>${me.email}</small>
           <small>${[...(me.teams ?? []), me.isAdmin ? 'Admin' : null].filter(Boolean).join(', ') || 'No team yet'}</small></div>
         <a href="#/settings" role="menuitem" onClick=${() => setMenu(false)}><${Icon} name="sliders" />Settings</a>
         <a href="../" role="menuitem"><${Icon} name="external" />Studio website</a>
