@@ -6,12 +6,12 @@
 
 // Firebase console → Project settings → General → Your apps → Web app → SDK setup and configuration.
 export const firebaseConfig = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  apiKey: "AIzaSyATciGnW9uSc6EkfzvGaoOYDaRy9krqfBw",
+  authDomain: "cubersugar-team-portal.firebaseapp.com",
+  projectId: "cubersugar-team-portal",
+  storageBucket: "cubersugar-team-portal.firebasestorage.app",
+  messagingSenderId: "258492002854",
+  appId: "1:258492002854:web:592405490b00363601ace7"
 };
 
 // Google Drive uploads (the Google Picker). Leave blank to turn uploads off; people can still attach
