@@ -752,6 +752,13 @@ table.gdd-table select.input { min-width: 120px; }
 .tpl b, .lib b { display: flex; gap: 6px; align-items: center; }
 .tpl b svg, .lib b svg { color: var(--accent); }
 .tpl span { font-size: .9rem; }
+.export-formats { display: grid; gap: 8px; }
+.export-format b small { font-weight: 500; }
+.leaving-list { display: grid; gap: 6px; }
+.leaving-row { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.leaving-row > svg { color: var(--accent); flex: none; }
+.leaving-row .grow { min-width: 0; display: grid; }
+.leaving-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib small { color: var(--muted); font-size: .82rem; }
 .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .people-picks { display: flex; flex-wrap: wrap; gap: 6px; }

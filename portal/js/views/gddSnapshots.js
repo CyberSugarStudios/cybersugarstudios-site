@@ -11,7 +11,7 @@ import { Icon } from '../ui/icons.js';
 import { Empty } from '../ui/components.js';
 import { Modal, toast, toastError, confirmDialog } from '../ui/overlays.js';
 import { Reader } from './gddReader.js';
-import { PrintDialog } from './gddPrint.js';
+import { ExportDialog } from './gddExport.js';
 
 const snapHref = (base, sid) => `${base}?snap=${encodeURIComponent(sid)}`;
 
@@ -73,7 +73,7 @@ export function Snapshots({ d, onClose }) {
 export function SnapshotView({ d, sid }) {
   const { s, gid, base, modules } = d;
   const [got, setGot] = useState(undefined);
-  const [printing, setPrinting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   useEffect(() => {
     let live = true;
     setGot(undefined);
@@ -94,12 +94,12 @@ export function SnapshotView({ d, sid }) {
         <p class="meta">Taken ${fmtFull(fromMillis(snap.at))} by ${nameOf(s, snap.by)}${snap.note ? ` · ${snap.note}` : ''}</p>
       </div>
       <div class="actions">
-        <button class="btn secondary" onClick=${() => setPrinting(true)}><${Icon} name="printer" size=${16} />Print</button>
+        <button class="btn secondary" onClick=${() => setExporting(true)}><${Icon} name="download" size=${16} />Export</button>
         <a class="btn primary" href=${base}><${Icon} name="book" size=${16} />Today’s version</a>
       </div>
     </div>
     <div class="callout snap-note"><${Icon} name="camera" size=${16} /><span>You’re reading the document as it was on ${fmtFull(fromMillis(snap.at))}.
       ${changed || added ? ` Since then, ${[changed && `${changed} module${changed === 1 ? ' has' : 's have'} changed or gone`, added && `${added} ${added === 1 ? 'has' : 'have'} been added`].filter(Boolean).join(', and ')}.` : ' Nothing has changed since.'}</span></div>
     <${Reader} d=${sd} tree=${moduleTree(got.modules)} />
-    ${printing && html`<${PrintDialog} d=${sd} onClose=${() => setPrinting(false)} />`}`;
+    ${exporting && html`<${ExportDialog} d=${sd} onClose=${() => setExporting(false)} />`}`;
 }

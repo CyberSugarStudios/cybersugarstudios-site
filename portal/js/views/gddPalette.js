@@ -17,7 +17,7 @@ const named = (c) => c.name?.trim() || c.hex;
 /**
  * Look-alike pairs as sentences, grouping colors that run together: "Moss, Ember, and Olive look alike."
  */
-function alikeText(pairs) {
+export function alikeText(pairs) {
   const groups = [];
   for (const [a, b] of pairs) {
     const ga = groups.find((g) => g.includes(a));

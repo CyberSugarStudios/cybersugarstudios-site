@@ -19,7 +19,7 @@ import { ModulePage } from './gddModule.js';
 import { DocSettings, AddModules, MakeProject, TemplatePicker } from './gddDialogs.js';
 import { Reader } from './gddReader.js';
 import { Snapshots, SnapshotView } from './gddSnapshots.js';
-import { PrintDialog } from './gddPrint.js';
+import { ExportDialog } from './gddExport.js';
 import { loadImage } from './gddImages.js';
 
 /** Live design document. `data` is undefined while loading, then { gdd, modules, comments }. */
@@ -131,7 +131,7 @@ const VIEW_KEY = 'csPortalGddView';
 function GddDoc({ d }) {
   const { s, gdd, modules, acc, project } = d;
   const [view, setView] = useState(() => storageGet(VIEW_KEY, 'read'));
-  const [dialog, setDialog] = useState(null);       // 'settings' | 'add' | 'project' | 'snapshots' | 'print'
+  const [dialog, setDialog] = useState(null);       // 'settings' | 'add' | 'project' | 'snapshots' | 'export'
   const pick = (x) => { setView(x); storageSet(VIEW_KEY, x); };
   const all = Object.values(modules);
   const written = all.filter(isStarted).length;
@@ -153,7 +153,7 @@ function GddDoc({ d }) {
         ${acc.lead && html`<button class="btn secondary" onClick=${() => setDialog('add')}><${Icon} name="plus" size=${16} />Add modules</button>
           <button class="btn secondary" onClick=${() => setDialog('settings')}><${Icon} name="sliders" size=${16} />Settings</button>`}
         <button class="btn secondary" onClick=${() => setDialog('snapshots')}><${Icon} name="camera" size=${16} />Snapshots</button>
-        <button class="btn secondary" onClick=${() => setDialog('print')} disabled=${!all.length}><${Icon} name="printer" size=${16} />Print</button>
+        <button class="btn secondary" onClick=${() => setDialog('export')} disabled=${!all.length}><${Icon} name="download" size=${16} />Export</button>
         ${acc.pitch && acc.admin && html`<button class="btn primary" onClick=${() => setDialog('project')}><${Icon} name="folder" size=${16} />Make it a project</button>`}
       </div>
     </div>
@@ -177,7 +177,7 @@ function GddDoc({ d }) {
     ${dialog === 'add' && html`<${AddModules} d=${d} onClose=${() => setDialog(null)} />`}
     ${dialog === 'project' && html`<${MakeProject} d=${d} onClose=${() => setDialog(null)} />`}
     ${dialog === 'snapshots' && html`<${Snapshots} d=${d} onClose=${() => setDialog(null)} />`}
-    ${dialog === 'print' && html`<${PrintDialog} d=${d} onClose=${() => setDialog(null)} />`}`;
+    ${dialog === 'export' && html`<${ExportDialog} d=${d} onClose=${() => setDialog(null)} />`}`;
 }
 
 /** The cover image across the top: the small copy right away, then the full preview. */

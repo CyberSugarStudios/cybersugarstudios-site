@@ -1,15 +1,17 @@
 // Admin: approve new people, set their usual roles (teams) and admin access, turn access off, set which
 // teams' tasks require a Drive file before they can close, and manage project tags. (Projects, and each
-// person's roles on one project, are managed on the Projects page; "view as" is in the header.)
+// person's roles on one project, are managed on the Projects page; "view as" is in the header.) When
+// someone who wrote pitches leaves, admins can download those pitches to hand them over.
 import { html, useState } from '../../vendor/preact-htm.js';
 import { api } from '../store.js';
 import { TEAMS, TEAM_IDS } from '../lib/constants.js';
 import { fmtAgo } from '../lib/dates.js';
-import { cx } from '../lib/util.js';
+import { cx, firstName } from '../lib/util.js';
 import { projectTags } from './projects.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Empty, Switch } from '../ui/components.js';
-import { toast, toastError, confirmDialog } from '../ui/overlays.js';
+import { Modal, toast, toastError, confirmDialog } from '../ui/overlays.js';
+import { readPitches, downloadPitch } from './gddExport.js';
 
 export function AdminView({ s, v, route }) {
   const tab = ['rules', 'tags'].includes(route.parts[1]) ? route.parts[1] : 'people';
@@ -68,17 +70,33 @@ function Approve({ u }) {
   </div>`;
 }
 
+const REMOVE_TEXT = 'This deletes their portal account and takes them off every project. Tasks keep their name in history. If they sign in again they’ll be a new request. To keep their history visible, turn off their access instead.';
+
+/** The pitches someone wrote that aren't projects yet. */
+async function pitchesBy(u) {
+  try { return (await readPitches()).filter((g) => g.author === u.uid).sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '')); } catch (e) { console.error(e); return []; }
+}
+
 function People({ s, v, pending }) {
   const [q, setQ] = useState('');
+  const [leaving, setLeaving] = useState(null);     // { u, kind: 'remove' | 'off', pitches }
   const people = Object.values(s.users).filter((u) => u.status !== 'pending')
     .filter((u) => !q || `${u.name} ${u.email} ${u.title ?? ''} ${(u.teams ?? []).join(' ')}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => (a.status === b.status ? 0 : a.status === 'active' ? -1 : 1) || a.name.localeCompare(b.name));
   const upd = async (u, patch, msg) => { try { await api().adminUpdateUser(u.uid, patch); if (msg) toast(msg); } catch (e) { toastError(e); } };
+  const doRemove = async (u) => { try { await api().adminRemoveUser(u.uid); toast(`${u.name} removed.`); } catch (e) { toastError(e); } };
+  const turnOff = (u) => upd(u, { status: 'disabled' }, `${u.name}’s access is off.`);
+  // Before someone who wrote pitches leaves, offer their pitches as files to hand over.
   const remove = async (u) => {
-    const ok = await confirmDialog({ title: `Remove ${u.name}?`, danger: true, confirm: 'Remove',
-      body: 'This deletes their portal account and takes them off every project. Tasks keep their name in history. If they sign in again they’ll be a new request. To keep their history visible, turn off their access instead.' });
-    if (!ok) return;
-    try { await api().adminRemoveUser(u.uid); toast(`${u.name} removed.`); } catch (e) { toastError(e); }
+    const pitches = await pitchesBy(u);
+    if (pitches.length) { setLeaving({ u, kind: 'remove', pitches }); return; }
+    if (await confirmDialog({ title: `Remove ${u.name}?`, danger: true, confirm: 'Remove', body: REMOVE_TEXT })) await doRemove(u);
+  };
+  const setAccess = async (u, el) => {
+    if (el.value === 'active') { upd(u, { status: 'active' }, `${u.name}’s access is on.`); return; }
+    el.value = u.status;                            // stays on until it's confirmed
+    const pitches = await pitchesBy(u);
+    if (pitches.length) setLeaving({ u, kind: 'off', pitches }); else turnOff(u);
   };
   return html`<div class="stack">
     ${pending.length > 0 && html`<section><h2 style="font-size:1.1rem;margin-bottom:10px">Waiting for approval</h2>
@@ -100,14 +118,49 @@ function People({ s, v, pending }) {
               <input type="checkbox" role="switch" checked=${!!u.isAdmin} disabled=${self} aria-label=${`Admin access for ${u.name}`}
                 onChange=${(e) => upd(u, { isAdmin: e.target.checked }, e.target.checked ? `${u.name} is now an admin.` : `${u.name} is no longer an admin.`)} /></label></td>
             <td><select class="input" style="width:auto" value=${u.status} disabled=${self} aria-label=${`Access for ${u.name}`}
-              onChange=${(e) => upd(u, { status: e.target.value }, e.target.value === 'active' ? `${u.name}’s access is on.` : `${u.name}’s access is off.`)}>
+              onChange=${(e) => setAccess(u, e.target)}>
               <option value="active">On</option><option value="disabled">Off</option></select></td>
             <td class="num">${!self && html`<button class="btn icon ghost" onClick=${() => remove(u)} aria-label=${`Remove ${u.name}`} title="Remove"><${Icon} name="trash" size=${16} /></button>`}</td>
           </tr>`;
         })}</tbody></table></div>` : html`<${Empty} title="Nobody matches" />`}
       <p class="hint" style="margin-top:10px">Titles, like Character Artist or Foley Artist, show next to people’s names around the portal. Teams are each person’s usual roles. Changes apply right away on every project where nobody set their roles differently. To give someone different roles on one project, use Edit on that project’s page.</p>
     </section>
+    ${leaving && html`<${Leaving} s=${s} ...${leaving} onClose=${() => setLeaving(null)}
+      onConfirm=${() => (leaving.kind === 'remove' ? doRemove(leaving.u) : turnOff(leaving.u))} />`}
   </div>`;
+}
+
+/**
+ * Turning off or removing someone who wrote pitches. Pitches belong to whoever wrote them, so this lists
+ * theirs with downloads (Word documents) to send them before they go.
+ */
+function Leaving({ s, u, kind, pitches, onConfirm, onClose }) {
+  const [got, setGot] = useState({});               // pitch id → 'busy' | 'done'
+  const [busy, setBusy] = useState(false);
+  const name = firstName(u.name);
+  const n = pitches.length;
+  const get = async (g) => {
+    setGot((x) => ({ ...x, [g.id]: 'busy' }));
+    try { await downloadPitch(s, g.id); setGot((x) => ({ ...x, [g.id]: 'done' })); } catch (e) { toastError(e, 'It didn’t download'); setGot((x) => ({ ...x, [g.id]: null })); }
+  };
+  const getAll = async () => { for (const g of pitches) if (got[g.id] !== 'done') await get(g); };
+  const go = async () => { setBusy(true); await onConfirm(); onClose(); };
+  return html`<${Modal} title=${kind === 'remove' ? `Remove ${u.name}?` : `Turn off ${u.name}’s access?`} size="narrow" onClose=${onClose}>
+    <div class="modal-body stack">
+      <p>${name} wrote ${n === 1 ? 'a pitch' : `${n} pitches`}. Pitches belong to whoever wrote them, so download ${n === 1 ? 'it' : 'them'} to send to ${name}${kind === 'off' ? ' before their access goes' : ''}. ${n === 1 ? 'It downloads' : 'Each downloads'} as a Word document with ${n === 1 ? 'its' : 'their'} images.</p>
+      <div class="leaving-list">${pitches.map((g) => html`<div class="leaving-row" key=${g.id}>
+        <${Icon} name="bulb" size=${16} /><span class="grow"><b>${g.title || 'Untitled pitch'}</b>${g.tagline && html`<small class="muted">${g.tagline}</small>`}</span>
+        <button type="button" class="btn sm secondary" onClick=${() => get(g)} disabled=${got[g.id] === 'busy'} aria-label=${`Download ${g.title || 'the pitch'}`}>
+          <${Icon} name=${got[g.id] === 'done' ? 'check' : 'download'} size=${14} />${got[g.id] === 'busy' ? 'Getting it ready…' : got[g.id] === 'done' ? 'Downloaded' : 'Download'}</button>
+      </div>`)}</div>
+      ${n > 1 && html`<button type="button" class="btn sm ghost" style="justify-self:start" onClick=${getAll} disabled=${Object.values(got).includes('busy')}>
+        <${Icon} name="download" size=${14} />Download all ${n}</button>`}
+      <p class="muted">${kind === 'remove' ? `${REMOVE_TEXT} Their pitches stay in the portal until someone deletes them.`
+        : `${name} won’t be able to sign in. Their pitches stay in the portal, and you can turn access back on any time.`}</p>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn ghost" onClick=${onClose}>Cancel</button>
+      <button type="button" class="btn danger" onClick=${go} disabled=${busy}>${kind === 'remove' ? 'Remove' : 'Turn off access'}</button></div>
+  </${Modal}>`;
 }
 
 function Rules({ s }) {

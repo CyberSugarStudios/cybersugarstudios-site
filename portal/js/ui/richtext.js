@@ -7,64 +7,78 @@ import { Icon } from './icons.js';
 
 const INLINE = /\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|_([^_\n]+)_|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g;
 
-function inline(s) {
+/** A line's inline marks, as parts: { text }, { text, b }, { text, i }, or { text, link }. */
+export function inlineParts(s) {
   const out = [];
   let last = 0;
   for (const m of s.matchAll(INLINE)) {
-    if (m.index > last) out.push(s.slice(last, m.index));
-    if (m[1] != null) out.push(html`<strong>${m[1]}</strong>`);
-    else if (m[2] != null || m[3] != null) out.push(html`<em>${m[2] ?? m[3]}</em>`);
+    if (m.index > last) out.push({ text: s.slice(last, m.index) });
+    if (m[1] != null) out.push({ text: m[1], b: true });
+    else if (m[2] != null || m[3] != null) out.push({ text: m[2] ?? m[3], i: true });
     else if (m[4] != null) {
       const url = safeUrl(m[5]);
-      out.push(url ? html`<a href=${url} target="_blank" rel="noopener">${m[4]}</a>` : m[0]);
+      out.push(url ? { text: m[4], link: url } : { text: m[0] });
     } else {
       const url = safeUrl(m[6]);
-      out.push(url ? html`<a href=${url} target="_blank" rel="noopener">${m[6]}</a>` : m[6]);
+      out.push(url ? { text: m[6], link: url } : { text: m[6] });
     }
     last = m.index + m[0].length;
   }
-  if (last < s.length) out.push(s.slice(last));
+  if (last < s.length) out.push({ text: s.slice(last) });
   return out;
 }
+
+/**
+ * The stored text as blocks: { type: 'p' | 'quote', lines }, { type: 'h', level: 1 | 2, text }, and
+ * { type: 'ul' | 'ol', items }. Lines and items are still marked up; inlineParts reads them.
+ */
+export function richBlocks(text) {
+  const blocks = [];
+  if (!text?.trim()) return blocks;
+  let para = null;
+  let list = null;
+  let quote = null;
+  const flushPara = () => { if (para) { blocks.push({ type: 'p', lines: para }); para = null; } };
+  const flushList = () => { if (list) { blocks.push(list); list = null; } };
+  const flushQuote = () => { if (quote) { blocks.push({ type: 'quote', lines: quote }); quote = null; } };
+  const flush = () => { flushPara(); flushList(); flushQuote(); };
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const line = raw.trimEnd();
+    let m;
+    if (!line.trim()) { flush(); continue; }
+    if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flush(); blocks.push({ type: 'h', level: m[1].length === 1 ? 1 : 2, text: m[2] }); continue; }
+    if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) {
+      flushPara(); flushQuote();
+      if (list?.type !== 'ul') { flushList(); list = { type: 'ul', items: [] }; }
+      list.items.push(m[1]); continue;
+    }
+    if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
+      flushPara(); flushQuote();
+      if (list?.type !== 'ol') { flushList(); list = { type: 'ol', items: [] }; }
+      list.items.push(m[1]); continue;
+    }
+    if ((m = line.match(/^>\s?(.*)$/))) { flushPara(); flushList(); (quote ??= []).push(m[1]); continue; }
+    flushList(); flushQuote();
+    (para ??= []).push(line);
+  }
+  flush();
+  return blocks;
+}
+
+const inline = (s) => inlineParts(s).map((x) => (x.b ? html`<strong>${x.text}</strong>` : x.i ? html`<em>${x.text}</em>`
+  : x.link ? html`<a href=${x.link} target="_blank" rel="noopener">${x.text}</a>` : x.text));
+const joined = (lines) => lines.flatMap((l, i) => (i ? [html`<br />`, ...inline(l)] : inline(l)));
 
 /** Formatted text from the stored marks. */
 export function RichText({ text, class: klass }) {
   if (!text?.trim()) return null;
-  const lines = text.replace(/\r/g, '').split('\n');
-  const blocks = [];
-  let para = [];
-  let listItems = null;          // { ordered, items }
-  let quote = null;
-  const flushPara = () => { if (para.length) { blocks.push(html`<p>${para.flatMap((l, i) => (i ? [html`<br />`, ...inline(l)] : inline(l)))}</p>`); para = []; } };
-  const flushList = () => {
-    if (!listItems) return;
-    const items = listItems.items.map((t) => html`<li>${inline(t)}</li>`);
-    blocks.push(listItems.ordered ? html`<ol>${items}</ol>` : html`<ul>${items}</ul>`);
-    listItems = null;
-  };
-  const flushQuote = () => { if (quote) { blocks.push(html`<blockquote>${quote.flatMap((l, i) => (i ? [html`<br />`, ...inline(l)] : inline(l)))}</blockquote>`); quote = null; } };
-  const flush = () => { flushPara(); flushList(); flushQuote(); };
-
-  for (const raw of lines) {
-    const line = raw.trimEnd();
-    let m;
-    if (!line.trim()) { flush(); continue; }
-    if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flush(); blocks.push(m[1].length === 1 ? html`<h4>${inline(m[2])}</h4>` : html`<h5>${inline(m[2])}</h5>`); continue; }
-    if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) {
-      flushPara(); flushQuote();
-      if (!listItems || listItems.ordered) { flushList(); listItems = { ordered: false, items: [] }; }
-      listItems.items.push(m[1]); continue;
-    }
-    if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
-      flushPara(); flushQuote();
-      if (!listItems || !listItems.ordered) { flushList(); listItems = { ordered: true, items: [] }; }
-      listItems.items.push(m[1]); continue;
-    }
-    if ((m = line.match(/^>\s?(.*)$/))) { flushPara(); flushList(); (quote ??= []).push(m[1]); continue; }
-    flushList(); flushQuote();
-    para.push(line);
-  }
-  flush();
+  const blocks = richBlocks(text).map((b) => {
+    if (b.type === 'p') return html`<p>${joined(b.lines)}</p>`;
+    if (b.type === 'quote') return html`<blockquote>${joined(b.lines)}</blockquote>`;
+    if (b.type === 'h') return b.level === 1 ? html`<h4>${inline(b.text)}</h4>` : html`<h5>${inline(b.text)}</h5>`;
+    const items = b.items.map((t) => html`<li>${inline(t)}</li>`);
+    return b.type === 'ol' ? html`<ol>${items}</ol>` : html`<ul>${items}</ul>`;
+  });
   return html`<div class=${cx('rich', klass)}>${blocks}</div>`;
 }
 
