@@ -13,6 +13,8 @@ const API = 'https://www.googleapis.com/drive/v3';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER = 'application/vnd.google-apps.folder';
 export const ROOT_FOLDER_NAME = 'CyberSugar Team Portal';
+/** Each project folder has one of these for its design document's images, shared with the whole team. */
+export const DESIGN_FOLDER_NAME = 'Design Document';
 export const folderUrl = (id) => `https://drive.google.com/drive/folders/${id}`;
 
 const scripts = {};
@@ -127,17 +129,19 @@ async function folderStillThere(tok, id) {
 }
 
 /**
- * Makes a project's folder, with a subfolder for each team, inside the portal's own folder in this
- * person's Drive (made too if it doesn't exist yet or was deleted). Returns the portal folder's ID and the
- * fields to save on the project.
+ * Makes a project's folder, with a subfolder for each team and one for the design document, inside the
+ * portal's own folder in this person's Drive (made too if it doesn't exist yet or was deleted). Returns the
+ * portal folder's ID and the fields to save on the project.
  */
 export async function createProjectFolders(tok, { name, rootId }) {
   const root = (await folderStillThere(tok, rootId)) ? rootId : (await createFolder(tok, ROOT_FOLDER_NAME)).id;
   const project = await createFolder(tok, name, root);
   const teamFolderIds = {};
+  let design;
   try {
     // One at a time: Drive limits how fast one person can make files.
     for (const team of TEAM_IDS) teamFolderIds[team] = (await createFolder(tok, team, project.id)).id;
+    design = (await createFolder(tok, DESIGN_FOLDER_NAME, project.id)).id;
   } catch (e) {
     // Don't leave a half-made folder behind for the next try to duplicate.
     await call(tok, `files/${project.id}`, { method: 'PATCH', body: { trashed: true } }).catch(() => {});
@@ -150,8 +154,16 @@ export async function createProjectFolders(tok, { name, rootId }) {
       driveFolderUrl: folderUrl(project.id),
       teamFolderIds,
       teamFolders: Object.fromEntries(Object.entries(teamFolderIds).map(([team, id]) => [team, folderUrl(id)])),
+      designFolderId: design,
+      designFolderUrl: folderUrl(design),
     },
   };
+}
+
+/** The design document folder for a project made before projects had one. Returns the fields to save. */
+export async function createDesignFolder(tok, projectFolderId) {
+  const { id } = await createFolder(tok, DESIGN_FOLDER_NAME, projectFolderId);
+  return { designFolderId: id, designFolderUrl: folderUrl(id) };
 }
 
 export const renameFolder = (tok, id, name) => call(tok, `files/${id}`, { method: 'PATCH', query: { fields: 'id' }, body: { name } });
@@ -170,19 +182,22 @@ export function sharesByFolder(driveShares) {
 /**
  * Who should have edit access to each of a portal-made project's folders:
  * - admins: the whole project folder (and so every role folder in it);
- * - other members: only the folders for their roles on this project.
+ * - other members: the folders for their roles on this project, and the design document folder.
  * Returns [{ key, folderId, add: [{ uid, email }], remove: [uid] }] for folders whose sharing is out of date.
- * Pass everyone=false while the full list of people is still loading, so nobody loses access by mistake.
+ * A project made before design document folders existed gets { key: 'design', folderId: null }: the folder
+ * still needs making. Pass everyone=false while the full list of people is still loading, so nobody loses
+ * access by mistake.
  */
 export function folderAccessChanges(p, users, everyone = true) {
   if (!p?.driveFolderId || !p.driveOwner) return [];
-  const folders = { project: p.driveFolderId, ...(p.teamFolderIds ?? {}) };
+  const folders = { project: p.driveFolderId, ...(p.teamFolderIds ?? {}), design: p.designFolderId ?? null };
   const want = Object.fromEntries(Object.keys(folders).map((k) => [k, new Map()]));
   for (const u of Object.values(users ?? {})) {
     if (!u?.uid || u.uid === p.driveOwner || u.status !== 'active' || !u.email) continue;
     if (u.isAdmin) { want.project.set(u.uid, u.email); continue; }
     if (!(p.members ?? []).includes(u.uid)) continue;
     for (const role of rolesOn(p, u)) want[role]?.set(u.uid, u.email);
+    want.design.set(u.uid, u.email);
   }
   const shares = sharesByFolder(p.driveShares);
   const out = [];
@@ -190,7 +205,7 @@ export function folderAccessChanges(p, users, everyone = true) {
     const have = shares[key] ?? {};
     const add = [...want[key]].filter(([uid]) => !have[uid]).map(([uid, email]) => ({ uid, email }));
     const remove = everyone ? Object.keys(have).filter((uid) => !want[key].has(uid)) : [];
-    if (add.length || remove.length) out.push({ key, folderId: folders[key], add, remove });
+    if (add.length || remove.length || !folders[key]) out.push({ key, folderId: folders[key], add, remove });
   }
   return out;
 }
@@ -239,15 +254,18 @@ async function loadPicker() {
 
 /**
  * Opens Google's picker on a Drive folder with two tabs: upload new files into that folder, or pick files
- * already in it. Resolves [{ id, name, url, mimeType }], or [] if the person closes it.
+ * already in it. With `images`, the second tab shows only images, as thumbnails. Resolves
+ * [{ id, name, url, mimeType }], or [] if the person closes it. Without a folder, uploads go to My Drive.
  */
-export async function pickDriveFiles({ folderUrl: url, email, title = 'Add files' }) {
+export async function pickDriveFiles({ folderUrl: url, email, title = 'Add files', images = false }) {
   const folder = driveId(url);
   const [tok] = await Promise.all([driveToken(email), loadPicker()]);
   const { picker } = window.google;
   return new Promise((resolve) => {
     const upload = new picker.DocsUploadView().setIncludeFolders(true);
-    const browse = new picker.DocsView(picker.ViewId.DOCS).setIncludeFolders(true).setMode(picker.DocsViewMode.LIST);
+    const browse = images
+      ? new picker.DocsView(picker.ViewId.DOCS_IMAGES).setIncludeFolders(true).setMode(picker.DocsViewMode.GRID)
+      : new picker.DocsView(picker.ViewId.DOCS).setIncludeFolders(true).setMode(picker.DocsViewMode.LIST);
     if (folder) { upload.setParent(folder); browse.setParent(folder); }
     const builder = new picker.PickerBuilder()
       .setTitle(title)
@@ -269,6 +287,36 @@ export async function pickDriveFiles({ folderUrl: url, email, title = 'Add files
     if (googleDrive.appId) builder.setAppId(googleDrive.appId);
     builder.build().setVisible(true);
   });
+}
+
+/**
+ * Downloads a file someone just picked or uploaded with the picker, to make its preview. Formats the
+ * browser can't open (like PSD or TIFF) fall back to the thumbnail Google makes. Resolves
+ * { blob, name, url }.
+ */
+export async function downloadDriveImage(tok, id) {
+  const meta = await call(tok, `files/${id}`, { query: { fields: 'id,name,mimeType,size,webViewLink,thumbnailLink' } });
+  const big = Number(meta.size) > 40 * 1024 * 1024;
+  const fetchBlob = async (href, auth) => {
+    const r = await fetch(href, auth ? { headers: { Authorization: `Bearer ${tok}` } } : {});
+    if (!r.ok) throw Object.assign(new Error(driveError(r.status, await r.json().catch(() => ({})))), { status: r.status });
+    return r.blob();
+  };
+  const viewable = /^image\/(png|jpe?g|webp|gif|bmp|avif|svg\+xml)$/i.test(meta.mimeType ?? '');
+  let blob = null;
+  if (viewable && !big) {
+    try {
+      blob = await fetchBlob(`${API}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`, true);
+    } catch (e) {
+      if (e.status === 401) { token = null; tokenExpires = 0; }
+      if (!meta.thumbnailLink) throw e;
+    }
+  }
+  if (!blob && meta.thumbnailLink) {
+    try { blob = await fetchBlob(meta.thumbnailLink.replace(/=s\d+$/, '=s1600'), false); } catch { /* reported below */ }
+  }
+  if (!blob) throw new Error(`Google Drive couldn’t make a preview of ${meta.name ?? 'that file'}. Try a PNG, JPEG, or WebP version.`);
+  return { blob, name: meta.name ?? '', url: meta.webViewLink ?? '' };
 }
 
 /** Demo mode stand-in: choose files from this computer; only their names are kept. */

@@ -45,9 +45,16 @@ export function Modal({ title, onClose, children, foot, size = '', labelledBy, f
     const first = focusFirst ? el?.querySelector('[autofocus], input, select, textarea, button:not(.x)') : el;
     first?.focus({ preventScroll: !focusFirst });
     const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose?.(); } };
+    // Escape still closes the top dialog when focus has left it (say, after a button it was on got disabled).
+    const onStray = (e) => {
+      if (e.key !== 'Escape' || el?.contains(e.target)) return;
+      const open = document.querySelectorAll('.overlay > .modal');
+      if (open[open.length - 1] === el) onClose?.();
+    };
     el?.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onStray);
     document.body.style.overflow = 'hidden';
-    return () => { el?.removeEventListener('keydown', onKey); document.body.style.overflow = ''; prev?.focus?.(); };
+    return () => { el?.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onStray); document.body.style.overflow = ''; prev?.focus?.(); };
   }, []);
   return html`<div class="overlay" onMouseDown=${(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
     <div class=${cx('modal', size)} role="dialog" aria-modal="true" tabindex="-1" aria-label=${labelledBy ? undefined : title} aria-labelledby=${labelledBy} ref=${ref}>

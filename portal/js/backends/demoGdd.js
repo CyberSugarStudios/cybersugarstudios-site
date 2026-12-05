@@ -1,7 +1,9 @@
 // Design documents for the demo: kept with the rest of the demo data in this browser, with a filled-in
-// design document for Interim and a pitch to try things on. Same calls as the Firebase version.
+// design document for Interim (images, a model sheet, a palette, and a snapshot) and a pitch to try things
+// on. Same calls as the Firebase version.
 import { makeModule, templateOf, charterFields } from '../lib/gdd.js';
 import { rid } from '../lib/util.js';
+import { demoArt } from './demoArt.js';
 
 const clone = (x) => structuredClone(x);
 
@@ -16,6 +18,8 @@ function fill(m, values) {
     if (b.kind === 'loop') b.steps = v.map((text) => ({ id: rid(6), text }));
     if (b.kind === 'charter') b.values = { ...v };
     if (b.kind === 'milestones') b.items = v.map((x) => ({ id: x.id ?? rid(6), name: x.name, date: x.date }));
+    if (b.kind === 'gallery') b.items = v.map(([imageId, caption]) => ({ id: rid(6), imageId, caption }));
+    if (b.kind === 'palette') b.colors = v.map(([name, hex, use]) => ({ id: rid(6), name, hex, use: use ?? '' }));
   });
   return m;
 }
@@ -26,18 +30,24 @@ export function seedGdds({ projects, ago }) {
   const gddModules = {};
   const gddRevisions = {};
   const gddComments = {};
+  const gddImages = {};
+  const gddSnapshots = {};
+  const blanks = {};
 
   function build(gid, gdd, entries) {
     gdds[gid] = { id: gid, tagline: '', editors: [], ...gdd };
     gddModules[gid] = {};
     gddRevisions[gid] = {};
     gddComments[gid] = {};
+    gddImages[gid] = {};
+    gddSnapshots[gid] = {};
     const ids = {};
     templateOf(gdd.template).modules.forEach((type, i) => {
       const e = entries[type] ?? {};
       const m = makeModule(type, { order: (i + 1) * 10, editors: e.editors ?? [] });
       const id = rid(12);
       ids[type] = id;
+      blanks[id] = clone(m.blocks);
       const at = ago(e.daysAgo ?? 6);
       const by = e.by ?? gdd.author;
       Object.assign(m, { id, createdBy: gdd.author, createdAt: ago(20), updatedAt: at, updatedBy: by });
@@ -148,10 +158,28 @@ export function seedGdds({ projects, ago }) {
     artDirection: {
       editors: ['d-rosa'], by: 'd-rosa', status: 'review', daysAgo: 1,
       summary: 'Hand-painted rooms; warm in 1998, cool today.',
-      values: ['Hand-painted 2D rooms with soft edges and warm window light. **1998** is saturated and sunny. **Today** is the same room in cool grays, with dust sheets over the furniture.', [
+      values: ['Hand-painted 2D rooms with soft edges and warm window light. **1998** is saturated and sunny. **Today** is the same room in cool grays, with dust sheets over the furniture.',
+        [['img-house', 'The house at night: warm windows against a cold sky'], ['img-attic', 'The attic: lamplight against moonlight']], [
         ['Keep furniture in the same place in both times', 'Move the layout between times (it breaks puzzles)'],
         ['Use light to point at what matters', 'Use outlines or glows to highlight objects'],
       ]],
+    },
+    designBible: {
+      editors: ['d-rosa', 'd-theo'], by: 'd-ivy', status: 'review', daysAgo: 4,
+      summary: 'Soft shapes, oversized furniture, and two color moods.',
+      values: ['Everything in the house is built from **soft rectangles with rounded corners**. Furniture is drawn a little too big, the way a child remembers it. Rooms in 1998 use warm, saturated colors; rooms today use the same colors, faded and cooler.',
+        [['Emily', 'The height everything is measured against (7 heads)'], ['Doors', '1.4 times Emily'], ['Grandma June’s armchair', 'As tall as Emily’s shoulders'], ['The moth', 'About the size of Emily’s hand']],
+        [['img-attic', 'The attic, finished: the standard for every room']]],
+    },
+    colorAccess: {
+      editors: ['d-rosa'], by: 'd-rosa', daysAgo: 3,
+      summary: 'Warm means safe and remembered; blue means night and danger.',
+      values: [[
+        ['Lamp amber', '#e8a33d', 'Lit rooms, safe paths, and 1998'], ['Wallpaper rose', '#d98ca0', 'Grandma June’s things'], ['Night blue', '#1f3a5f', 'Shadows and danger'],
+        ['Moss', '#6f8f3e', 'Plants that grew while the house was empty'], ['Ember', '#c25b3f', 'Things that can break or burn'], ['Moth white', '#f3ece0', 'The moth, and anything it lights'],
+      ], [
+        ['Lamp amber', 'Safe to walk', 'A warm hum'], ['Night blue', 'Danger', 'A slow flicker'], ['Ember', 'Fragile', 'Hairline cracks'],
+      ], 'Moss and Ember look alike to green-blind players, so fragile things also show cracks. We still need to check the attic puzzle that uses both.'],
     },
     music: {
       editors: ['d-lena'], by: 'd-lena', daysAgo: 5,
@@ -191,6 +219,44 @@ export function seedGdds({ projects, ago }) {
   gddComments.interim[c2] = { ...gddComments.interim[c2], resolved: true, resolvedBy: 'd-ivy', resolvedAt: ago(2) };
   comment('interim', ids.artDirection, 'd-ivy', 'Can we try one room in both palettes before we call this done?', 1);
 
+  // Emily's model sheet, a sub-module of the design bible.
+  const sheet = makeModule('modelSheet', { title: 'Emily', parentId: ids.designBible, editors: ['d-rosa', 'd-theo'], order: 10 });
+  const sheetId = rid(12);
+  blanks[sheetId] = clone(sheet.blocks);
+  fill(sheet, [
+    [['img-emily-front', 'Front'], ['img-emily-tq', 'Three-quarter'], ['img-emily-side', 'Side'], ['img-emily-back', 'Back']],
+    [['img-emily-faces', 'Curious, remembering, and startled']],
+    [['Raincoat yellow', '#e9b949', 'Grandma June’s coat'], ['Hair', '#5b3a29'], ['Skin', '#f1c9a5'], ['Jeans', '#4a5d7a'], ['Boots', '#3b3b48']],
+    [['Height', '7 heads'], ['Proportions', 'Big hands and boots, like a kid in her grandmother’s coat'], ['Silhouette', 'The open raincoat flares at the hem'], ['Materials', 'Waxed cotton coat, wool sweater, rubber boots']],
+    'Always: the yellow raincoat, open, with the **left pocket torn**. Her hair is tied back today and loose in 1998. Free to change: her sweater, and how messy her hair gets.',
+  ]);
+  Object.assign(sheet, { id: sheetId, summary: 'Emily, from every side, in Grandma June’s raincoat.', status: 'done', version: 1, createdBy: 'd-ivy', createdAt: ago(5), updatedAt: ago(3), updatedBy: 'd-theo' });
+  gddModules.interim[sheetId] = sheet;
+  gddRevisions.interim[sheetId] = { 1: { id: '1', version: 1, title: sheet.title, summary: sheet.summary, blocks: clone(sheet.blocks), status: 'done', note: 'The turnaround, from Theo’s sketches', by: 'd-theo', at: ago(3) } };
+
+  const art = demoArt();
+  const where = { 'img-house': ids.artDirection, 'img-attic': ids.artDirection, 'img-emily-front': sheetId, 'img-emily-tq': sheetId, 'img-emily-side': sheetId, 'img-emily-back': sheetId, 'img-emily-faces': sheetId };
+  for (const [iid, img] of Object.entries(art)) {
+    gddImages.interim[iid] = { id: iid, ...img, moduleId: where[iid], driveId: '', url: '', by: iid.startsWith('img-emily') ? 'd-theo' : 'd-rosa', at: ago(5) };
+  }
+  gdds.interim.cover = { imageId: 'img-house', thumb: art['img-house'].preview };
+
+  // A snapshot from when the game was pitched for the jam: each module as it was 16 days ago.
+  const cutoff = ago(16);
+  const snapModules = {};
+  for (const [mid, m] of Object.entries(gddModules.interim)) {
+    if ((m.createdAt ?? 0) > cutoff) continue;
+    const then = Object.values(gddRevisions.interim[mid] ?? {}).filter((r) => r.at <= cutoff).sort((a, b) => b.version - a.version)[0];
+    snapModules[mid] = {
+      type: m.type, title: then?.title ?? m.title, category: m.category, parentId: m.parentId ?? null, order: m.order,
+      summary: then?.summary ?? '', blocks: clone(then?.blocks ?? blanks[mid]), status: then?.status ?? 'draft', frozen: false, version: then?.version ?? 0,
+    };
+  }
+  gddSnapshots.interim['snap-jam'] = {
+    id: 'snap-jam', name: 'Game Off pitch', note: 'What we pitched for the jam, before playtesting.', title: 'Interim', tagline: gdds.interim.tagline,
+    count: Object.keys(snapModules).length, by: 'd-ivy', at: cutoff, modules: snapModules,
+  };
+
   // A pitch from Theo, not a project yet.
   const pid = 'lanternpost';
   const pitchIds = build(pid, { title: 'Lantern Post', tagline: 'A cozy delivery game about a mail carrier for ghosts.', template: 'blank', projectId: null, author: 'd-theo', createdBy: 'd-theo', createdAt: ago(6), updatedAt: ago(2), updatedBy: 'd-theo', editors: ['d-rosa'] }, {
@@ -215,7 +281,7 @@ export function seedGdds({ projects, ago }) {
   });
   comment(pid, pitchIds.coreConcept, 'd-lena', 'I’d love to write the music for this. Lots of room for music boxes.', 2);
 
-  return { gdds, gddModules, gddRevisions, gddComments };
+  return { gdds, gddModules, gddRevisions, gddComments, gddImages, gddSnapshots };
 }
 
 /** The design document calls, working on the demo data. */
@@ -226,8 +292,8 @@ export function demoGddApi({ db, who, commit }) {
   const now = () => Date.now();
   const ensure = (gid) => {
     const d = state();
-    d.gdds ??= {}; d.gddModules ??= {}; d.gddRevisions ??= {}; d.gddComments ??= {};
-    d.gddModules[gid] ??= {}; d.gddRevisions[gid] ??= {}; d.gddComments[gid] ??= {};
+    d.gdds ??= {}; d.gddModules ??= {}; d.gddRevisions ??= {}; d.gddComments ??= {}; d.gddImages ??= {}; d.gddSnapshots ??= {};
+    d.gddModules[gid] ??= {}; d.gddRevisions[gid] ??= {}; d.gddComments[gid] ??= {}; d.gddImages[gid] ??= {}; d.gddSnapshots[gid] ??= {};
     return d;
   };
   const touch = (gid) => { const d = state(); if (d.gdds?.[gid]) d.gdds[gid] = { ...d.gdds[gid], updatedAt: now(), updatedBy: who() }; };
@@ -241,6 +307,7 @@ export function demoGddApi({ db, who, commit }) {
       delete d.gddModules[gid][mid];
       delete d.gddRevisions[gid][mid];
       for (const c of Object.values(d.gddComments[gid])) if (c.moduleId === mid) delete d.gddComments[gid][c.id];
+      for (const i of Object.values(d.gddImages[gid])) if (i.moduleId === mid) delete d.gddImages[gid][i.id];
     }
   };
 
@@ -333,9 +400,45 @@ export function demoGddApi({ db, who, commit }) {
     async deleteGdd(gid) {
       const d = ensure(gid);
       delete d.gdds[gid]; delete d.gddModules[gid]; delete d.gddRevisions[gid]; delete d.gddComments[gid];
+      delete d.gddImages[gid]; delete d.gddSnapshots[gid];
       done();
     },
     async deleteGddIfAny(gid) { if (state().gdds?.[gid]) await api.deleteGdd(gid); },
+
+    async addImage(gid, data) {
+      await delay();
+      const d = ensure(gid);
+      const id = rid(12);
+      d.gddImages[gid][id] = { driveId: '', url: '', ...clone(data), id, by: who(), at: now() };
+      commit();
+      return id;
+    },
+    async getImage(gid, iid) { return clone(state().gddImages?.[gid]?.[iid] ?? null); },
+    async listImages(gid) { await delay(); return clone(Object.values(state().gddImages?.[gid] ?? {})).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)); },
+    async deleteImage(gid, iid) { const d = ensure(gid); delete d.gddImages[gid][iid]; commit(); },
+
+    async takeSnapshot(gid, { name, note = '', title = '', tagline = '', modules }) {
+      await delay();
+      const d = ensure(gid);
+      const id = rid(12);
+      const keep = ['type', 'title', 'category', 'parentId', 'order', 'summary', 'blocks', 'status', 'frozen', 'version'];
+      const mods = Object.fromEntries(Object.entries(modules).map(([mid, m]) => [mid, Object.fromEntries(keep.map((k) => [k, clone(m[k] ?? null)]))]));
+      d.gddSnapshots[gid][id] = { id, name, note, title, tagline, count: Object.keys(mods).length, by: who(), at: now(), modules: mods };
+      commit();
+      return id;
+    },
+    async listSnapshots(gid) {
+      await delay();
+      return clone(Object.values(state().gddSnapshots?.[gid] ?? {}).map(({ modules, ...rest }) => rest)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+    },
+    async getSnapshot(gid, sid) {
+      await delay();
+      const x = state().gddSnapshots?.[gid]?.[sid];
+      if (!x) return null;
+      const { modules, ...snap } = clone(x);
+      return { snap, modules: Object.fromEntries(Object.entries(modules).map(([mid, m]) => [mid, { ...m, id: mid }])) };
+    },
+    async deleteSnapshot(gid, sid) { const d = ensure(gid); delete d.gddSnapshots[gid][sid]; commit(); },
 
     async pitchToProject(gid, project) {
       await delay();

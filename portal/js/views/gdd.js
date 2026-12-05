@@ -1,7 +1,7 @@
 // Design documents. A project's team reads its design document; its lead starts it from a template and
 // chooses who edits which modules. Pitches are design documents with no project yet: anyone can write
 // one, and the whole studio reads and comments on them.
-// Routes: #/projects/{id}/design[/{module}] and #/pitches/{id}[/{module}].
+// Routes: #/projects/{id}/design[/{module}] and #/pitches/{id}[/{module}], with ?snap={id} for a snapshot.
 import { html, useState, useEffect } from '../../vendor/preact-htm.js';
 import { api } from '../store.js';
 import {
@@ -14,9 +14,13 @@ import { gddAccess, userOf, nameOf, isLeadOf } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Empty, Progress } from '../ui/components.js';
 import { toast, toastError } from '../ui/overlays.js';
-import { BlockView, blockEmpty, StatusTag, FrozenTag, openThreads, docHref } from './gddBlocks.js';
+import { StatusTag, FrozenTag, openThreads, docHref } from './gddBlocks.js';
 import { ModulePage } from './gddModule.js';
 import { DocSettings, AddModules, MakeProject, TemplatePicker } from './gddDialogs.js';
+import { Reader } from './gddReader.js';
+import { Snapshots, SnapshotView } from './gddSnapshots.js';
+import { PrintDialog } from './gddPrint.js';
+import { loadImage } from './gddImages.js';
 
 /** Live design document. `data` is undefined while loading, then { gdd, modules, comments }. */
 function useGdd(gid, canRead) {
@@ -79,6 +83,7 @@ export function GddRoute({ s, v, route }) {
     if (!m) return frame(html`<div class="card"><${Empty} title="Module not found">It may have been deleted. <a href=${base}>Back to the document</a></${Empty}></div>`);
     return html`<${ModulePage} key=${mid} d=${d} m=${m} />`;
   }
+  if (route.query?.snap) return frame(html`<${SnapshotView} key=${route.query.snap} d=${d} sid=${route.query.snap} />`);
   return frame(html`<${GddDoc} d=${d} />`);
 }
 
@@ -126,7 +131,7 @@ const VIEW_KEY = 'csPortalGddView';
 function GddDoc({ d }) {
   const { s, gdd, modules, acc, project } = d;
   const [view, setView] = useState(() => storageGet(VIEW_KEY, 'read'));
-  const [dialog, setDialog] = useState(null);       // 'settings' | 'add' | 'project'
+  const [dialog, setDialog] = useState(null);       // 'settings' | 'add' | 'project' | 'snapshots' | 'print'
   const pick = (x) => { setView(x); storageSet(VIEW_KEY, x); };
   const all = Object.values(modules);
   const written = all.filter(isStarted).length;
@@ -136,6 +141,7 @@ function GddDoc({ d }) {
   const tree = moduleTree(modules);
 
   return html`
+    ${gdd.cover?.imageId && html`<${CoverBanner} gid=${d.gid} cover=${gdd.cover} />`}
     <div class="page-head">
       <div>
         <div class="row" style="gap:10px"><h1>${gdd.title || project?.name || 'Untitled'}</h1>
@@ -146,6 +152,8 @@ function GddDoc({ d }) {
       <div class="actions">
         ${acc.lead && html`<button class="btn secondary" onClick=${() => setDialog('add')}><${Icon} name="plus" size=${16} />Add modules</button>
           <button class="btn secondary" onClick=${() => setDialog('settings')}><${Icon} name="sliders" size=${16} />Settings</button>`}
+        <button class="btn secondary" onClick=${() => setDialog('snapshots')}><${Icon} name="camera" size=${16} />Snapshots</button>
+        <button class="btn secondary" onClick=${() => setDialog('print')} disabled=${!all.length}><${Icon} name="printer" size=${16} />Print</button>
         ${acc.pitch && acc.admin && html`<button class="btn primary" onClick=${() => setDialog('project')}><${Icon} name="folder" size=${16} />Make it a project</button>`}
       </div>
     </div>
@@ -167,43 +175,21 @@ function GddDoc({ d }) {
       : view === 'overview' ? html`<${Overview} d=${d} tree=${tree} />` : html`<${Reader} d=${d} tree=${tree} />`}
     ${dialog === 'settings' && html`<${DocSettings} d=${d} onClose=${() => setDialog(null)} />`}
     ${dialog === 'add' && html`<${AddModules} d=${d} onClose=${() => setDialog(null)} />`}
-    ${dialog === 'project' && html`<${MakeProject} d=${d} onClose=${() => setDialog(null)} />`}`;
+    ${dialog === 'project' && html`<${MakeProject} d=${d} onClose=${() => setDialog(null)} />`}
+    ${dialog === 'snapshots' && html`<${Snapshots} d=${d} onClose=${() => setDialog(null)} />`}
+    ${dialog === 'print' && html`<${PrintDialog} d=${d} onClose=${() => setDialog(null)} />`}`;
 }
 
-// Reading: the whole document in order, with contents on the side (a list to open on phones).
-function Reader({ d, tree }) {
-  const jump = (id) => document.getElementById(`m-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const contents = html`${tree.map((c) => html`<div key=${c.id} class="toc-group"><b>${c.label}</b>
-    ${c.modules.map((m) => html`<button key=${m.id} type="button" class=${cx(!isStarted(m) && 'faint')} onClick=${() => jump(m.id)}>${m.title}</button>
-      ${m.children.map((k) => html`<button key=${k.id} type="button" class=${cx('sub', !isStarted(k) && 'faint')} onClick=${() => jump(k.id)}>${k.title}</button>`)}`)}</div>`)}`;
-  return html`<div class="gdd-read">
-    <nav class="toc" aria-label="Contents"><div class="toc-inner"><span class="label">Contents</span>${contents}</div></nav>
-    <details class="toc-phone"><summary><${Icon} name="list" size=${16} />Contents</summary>${contents}</details>
-    <article class="doc">
-      ${tree.map((c) => html`<section key=${c.id} class="doc-cat"><h2>${c.label}</h2>
-        ${c.modules.map((m) => html`<${DocModule} key=${m.id} m=${m} d=${d} />`)}</section>`)}
-    </article>
-  </div>`;
-}
-
-function DocModule({ m, d, sub = false }) {
-  const { base, comments, acc } = d;
-  const href = `${base}/${encodeURIComponent(m.id)}`;
-  const threads = openThreads(comments, m.id);
-  const ctx = { project: d.project, pillars: d.pillars };
-  const shown = (m.blocks ?? []).filter((b) => !blockEmpty(b, ctx));
-  return html`<section class=${cx('doc-module', sub && 'sub')} id=${`m-${m.id}`}>
-    <header>
-      ${sub ? html`<h4><a href=${href}>${m.title}</a></h4>` : html`<h3><a href=${href}>${m.title}</a></h3>`}
-      <span class="row" style="gap:6px"><${StatusTag} m=${m} /><${FrozenTag} m=${m} />
-        ${threads > 0 && html`<a class="chip comment-count" href=${`${href}?c=1`} title=${`${threads} open comment${threads === 1 ? '' : 's'}`}><${Icon} name="comment" size=${12} />${threads}</a>`}</span>
-    </header>
-    ${m.summary && html`<p class="summary">${m.summary}</p>`}
-    ${!isStarted(m) || !shown.length
-      ? html`<p class="muted not-yet">Not written yet.${acc.canChange(m) ? html` <a href=${href}>Write it</a>` : ''}</p>`
-      : shown.map((b) => html`<${BlockView} key=${b.id} b=${b} ctx=${ctx} />`)}
-    ${(m.children ?? []).map((k) => html`<${DocModule} key=${k.id} m=${k} d=${d} sub />`)}
-  </section>`;
+/** The cover image across the top: the small copy right away, then the full preview. */
+function CoverBanner({ gid, cover }) {
+  const [full, setFull] = useState(null);
+  useEffect(() => {
+    let live = true;
+    setFull(null);
+    loadImage(gid, cover.imageId).then((img) => live && setFull(img?.preview ?? null)).catch(() => {});
+    return () => { live = false; };
+  }, [gid, cover.imageId]);
+  return html`<div class="gdd-cover"><img src=${full || cover.thumb} alt="" /></div>`;
 }
 
 // Overview: every module at a glance, for keeping the document up to date.

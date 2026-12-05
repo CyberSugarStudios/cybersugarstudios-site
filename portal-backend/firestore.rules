@@ -21,7 +21,8 @@ rules_version = '2';
 // - Design documents: a project's team reads its design document, and its lead runs it, choosing
 //   who edits which modules. Anyone can write a pitch (a design document with no project yet);
 //   the whole studio reads and comments on pitches. Frozen modules change only by their lead,
-//   with a reason. Every saved change to a module is kept as a numbered version.
+//   with a reason. Every saved change to a module is kept as a numbered version. Images are kept
+//   as small previews (the full image stays in Drive), and the lead can save named snapshots.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -130,7 +131,8 @@ service cloud.firestore {
       let a = request.resource.data;
       return active() && b.get('lead', null) == request.auth.uid && request.auth.uid in b.members
         && !a.diff(b).affectedKeys().hasAny(['order', 'createdBy', 'createdAt', 'driveFolderId',
-             'teamFolderIds', 'driveOwner', 'driveShares', 'driveFolderUrl', 'teamFolders', 'gddTaskId'])
+             'teamFolderIds', 'driveOwner', 'driveShares', 'driveFolderUrl', 'teamFolders', 'gddTaskId',
+             'designFolderId', 'designFolderUrl'])
         && a.name is string && a.name.size() > 0 && a.name.size() <= 120
         && a.status in ['planning', 'active', 'paused', 'complete', 'archived']
         && a.members is list && a.members.size() <= 200 && a.members.toSet().hasAll(b.members)
@@ -161,12 +163,40 @@ service cloud.firestore {
     function editsModule(g, m) {
       return editsAllOf(g) || (readsGdd(g) && request.auth.uid in m.get('editors', []));
     }
+    // Can change what a module says right now: its editors while it isn't frozen, and whoever runs it.
+    function changesModule(g, m) {
+      return leadsGdd(g) || (editsModule(g, m) && !m.frozen);
+    }
 
     function validGdd(g) {
       return g.title is string && g.title.size() <= 120
         && g.get('tagline', '') is string && g.get('tagline', '').size() <= 160
         && g.get('editors', []) is list && g.get('editors', []).size() <= 50
-        && (g.projectId == null || g.projectId is string);
+        && (g.projectId == null || g.projectId is string)
+        // The cover: one of the document's images, with a small copy to show on pitch cards.
+        && (g.get('cover', null) == null
+            || (g.cover is map && g.cover.keys().hasOnly(['imageId', 'thumb'])
+                && g.cover.imageId is string && g.cover.thumb is string && g.cover.thumb.size() <= 80000));
+    }
+
+    // A picture's stored preview. The full-size image stays in Drive; `url` links to it.
+    function validImage(i) {
+      return i.keys().hasOnly(['moduleId', 'name', 'preview', 'w', 'h', 'driveId', 'url', 'by', 'at'])
+        && (i.moduleId == null || i.moduleId is string)
+        && i.name is string && i.name.size() <= 200
+        && i.preview is string && i.preview.size() <= 750000 && i.preview.matches('data:image/[a-z+]+;base64,.*')
+        && i.w is int && i.h is int && i.w > 0 && i.h > 0
+        && i.driveId is string && i.driveId.size() <= 200
+        && i.url is string && i.url.size() <= 500
+        && i.by == request.auth.uid && i.at is int;
+    }
+
+    function validSnapshot(x) {
+      return x.keys().hasOnly(['name', 'note', 'title', 'tagline', 'count', 'by', 'at'])
+        && x.name is string && x.name.size() > 0 && x.name.size() <= 80
+        && x.note is string && x.note.size() <= 200
+        && x.title is string && x.title.size() <= 120 && x.tagline is string && x.tagline.size() <= 160
+        && x.count is int && x.by == request.auth.uid && x.at is int;
     }
 
     function validModule(m) {
@@ -311,7 +341,7 @@ service cloud.firestore {
             : request.resource.data.projectId == gid && exists(projectPath(gid)) && leadsGdd(request.resource.data));
       allow update: if validGdd(request.resource.data) && (admin()
         || (leadsGdd(resource.data)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'tagline', 'editors', 'template', 'updatedAt', 'updatedBy']))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'tagline', 'editors', 'template', 'cover', 'updatedAt', 'updatedBy']))
         || (readsGdd(resource.data)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt', 'updatedBy'])
             && request.resource.data.updatedBy == request.auth.uid));
@@ -347,6 +377,34 @@ service cloud.firestore {
               || editsModule(get(gddPath(gid)).data, get(modulePath(gid, resource.data.moduleId)).data));
         allow delete: if resource.data.by == request.auth.uid || leadsGdd(get(gddPath(gid)).data)
           || (readsGdd(get(gddPath(gid)).data) && !existsAfter(modulePath(gid, resource.data.moduleId)));
+      }
+
+      // Images: added by people who can change the module they're for (the cover: whoever runs the
+      // document). They never change. Older versions and snapshots keep showing them, so they go only
+      // when their uploader or the lead deletes them, or with their module.
+      match /images/{iid} {
+        allow read: if readsGdd(get(gddPath(gid)).data);
+        allow create: if validImage(request.resource.data)
+          && (request.resource.data.moduleId == null
+              ? leadsGdd(get(gddPath(gid)).data)
+              : changesModule(get(gddPath(gid)).data, get(modulePath(gid, request.resource.data.moduleId)).data));
+        allow delete: if resource.data.by == request.auth.uid || leadsGdd(get(gddPath(gid)).data)
+          || (readsGdd(get(gddPath(gid)).data) && resource.data.moduleId != null
+              && !existsAfter(modulePath(gid, resource.data.moduleId)));
+      }
+
+      // Snapshots: named copies of the whole document, taken by whoever runs it. They never change.
+      match /snapshots/{sid} {
+        allow read: if readsGdd(get(gddPath(gid)).data);
+        allow create: if leadsGdd(get(gddPath(gid)).data) && validSnapshot(request.resource.data);
+        allow delete: if leadsGdd(get(gddPath(gid)).data);
+
+        match /modules/{mid} {
+          allow read: if readsGdd(get(gddPath(gid)).data);
+          allow create: if leadsGdd(get(gddPath(gid)).data)
+            && existsAfter(/databases/$(database)/documents/gdds/$(gid)/snapshots/$(sid));
+          allow delete: if leadsGdd(get(gddPath(gid)).data);
+        }
       }
     }
 

@@ -284,9 +284,13 @@ function DriveBanner({ s }) {
   const removing = all.reduce((n, c) => n + c.remove.length, 0);
   const projects = behind.map((x) => x.p.name);
   const where = projects.length === 1 ? `${projects[0]}’s Drive folders` : `${projects.length} projects’ Drive folders`;
-  const text = adding.size && !removing
-    ? (adding.size === 1 ? `${nameOf(s, [...adding][0])} is waiting for access to ${where}.` : `${adding.size} people are waiting for access to ${where}.`)
-    : `Access to ${where} needs updating for the project’s team.`;
+  // Projects made before design documents had a Drive folder get one the first time this runs.
+  const making = behind.filter((x) => x.changes.some((c) => !c.folderId)).map((x) => x.p.name);
+  const text = making.length && !removing
+    ? (making.length === 1 ? `${making[0]} needs a Drive folder for its design document’s images.` : `${making.length} projects need a Drive folder for their design documents’ images.`)
+    : adding.size && !removing
+      ? (adding.size === 1 ? `${nameOf(s, [...adding][0])} is waiting for access to ${where}.` : `${adding.size} people are waiting for access to ${where}.`)
+      : `Access to ${where} needs updating for the project’s team.`;
   const update = async () => {
     const tokP = connectDrive();
     setBusy(true);

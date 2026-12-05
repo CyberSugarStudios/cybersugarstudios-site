@@ -1,12 +1,13 @@
 // Design document dialogs: picking a template, settings for the document and its modules, adding
 // modules, a module's history, starting a pitch, and making a pitch into a project.
-import { html, useState, useEffect } from '../../vendor/preact-htm.js';
+import { html, useState, useEffect, useRef } from '../../vendor/preact-htm.js';
 import { api } from '../store.js';
 import {
   GDD_TEMPLATES, GDD_CATEGORIES, MODULES, CUSTOM, moduleDef, categoryLabel, makeModule, nextOrder, templateModules, withProjectFacts,
   moduleText, LIMITS, charterFields,
 } from '../lib/gdd.js';
 import { diffText, hasChanges } from '../lib/diff.js';
+import { makePreview, THUMB } from '../lib/images.js';
 import { PROJECT_STATUSES } from '../lib/constants.js';
 import { fmtAgo } from '../lib/dates.js';
 import { cx, firstName } from '../lib/util.js';
@@ -14,6 +15,7 @@ import { userOf, nameOf } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Empty, Switch, go } from '../ui/components.js';
 import { Modal, toast, toastError, confirmDialog, promptDialog } from '../ui/overlays.js';
+import { ImageChooser, AddImageButtons, loadImage } from './gddImages.js';
 
 const byName = (a, b) => (a.name ?? '').localeCompare(b.name ?? '');
 const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
@@ -54,13 +56,26 @@ export function DocSettings({ d, onClose }) {
   const [title, setTitle] = useState(gdd.title ?? '');
   const [tagline, setTagline] = useState(gdd.tagline ?? '');
   const [editors, setEditors] = useState(gdd.editors ?? []);
+  const [cover, setCover] = useState(gdd.cover ?? null);
   const [busy, setBusy] = useState(false);
+  // Cover images uploaded here are deleted again unless they're saved as the cover.
+  const fresh = useRef({ ids: [], kept: null });
+  useEffect(() => () => {
+    for (const id of fresh.current.ids) if (id !== fresh.current.kept) api().deleteImage(gid, id).catch(() => {});
+  }, []);
   const canDelete = acc.pitch ? acc.lead : acc.admin;
   const save = async (e) => {
     e.preventDefault();
     if (!title.trim()) { toast('Give it a title.', 'error'); return; }
     setBusy(true);
-    try { await api().updateGdd(gid, { title: title.trim(), tagline: tagline.trim(), editors }); toast('Saved.'); onClose(); } catch (err) { toastError(err); setBusy(false); }
+    const patch = { title: title.trim(), tagline: tagline.trim(), editors };
+    if ((cover?.imageId ?? null) !== (gdd.cover?.imageId ?? null)) patch.cover = cover;
+    try {
+      await api().updateGdd(gid, patch);
+      fresh.current.kept = cover?.imageId ?? null;
+      toast('Saved.');
+      onClose();
+    } catch (err) { toastError(err); setBusy(false); }
   };
   const del = async () => {
     const what = acc.pitch ? 'pitch' : 'design document';
@@ -81,6 +96,7 @@ export function DocSettings({ d, onClose }) {
         <label class="field"><span>Title</span><input class="input" value=${title} maxlength=${LIMITS.title} onInput=${(e) => setTitle(e.target.value)} /></label>
         <label class="field"><span>Tagline</span><input class="input" value=${tagline} maxlength=${LIMITS.tagline} placeholder="The game in a few words"
           onInput=${(e) => setTagline(e.target.value)} /></label>
+        <${CoverPick} d=${d} value=${cover} onChange=${setCover} onUploaded=${(id) => fresh.current.ids.push(id)} />
         <div class="field"><span>Edits every module</span>
           <${PeoplePicks} people=${editorCandidates(d)} value=${editors} onChange=${setEditors} label="Edits every module" />
           <small>${acc.pitch ? 'You (the author) edit everything.' : `The lead${project?.lead ? `, ${firstName(nameOf(s, project.lead))},` : ''} edits everything.`} To let someone edit only some modules, use each module’s Settings instead.</small></div>
@@ -93,10 +109,44 @@ export function DocSettings({ d, onClose }) {
   </${Modal}>`;
 }
 
+/**
+ * The cover image: one of the document's images, or a new one. Stored with a small copy, so pitch cards
+ * can show it without loading the image.
+ */
+function CoverPick({ d, value, onChange, onUploaded }) {
+  const { gid, project } = d;
+  const [choosing, setChoosing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const use = async (img) => {
+    setChoosing(false);
+    setBusy(true);
+    try {
+      const full = img.preview ? img : await loadImage(gid, img.id);
+      const { preview } = await makePreview(full.preview, THUMB);
+      onChange({ imageId: img.id, thumb: preview });
+    } catch (err) { toastError(err, 'That image can’t be the cover'); }
+    setBusy(false);
+  };
+  return html`<div class="field"><span>Cover image</span>
+    <div class="cover-pick">
+      <div class="cover-thumb">${value ? html`<img src=${value.thumb} alt="The cover image" />` : html`<${Icon} name="image" size=${22} />`}</div>
+      <div class="stack" style="gap:6px">
+        ${busy ? html`<span class="hint uploading"><span class="spinner" />Getting it ready…</span>` : html`<span class="row" style="gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn sm secondary" onClick=${() => setChoosing(true)}><${Icon} name="image" size=${14} />Choose from the document</button>
+          <${AddImageButtons} ctx=${{ gid, project, moduleId: null }} multiple=${false} label="Add one" onAdded=${([x]) => { onUploaded(x.id); use({ id: x.id }); }} />
+          ${value && html`<button type="button" class="btn sm ghost" onClick=${() => onChange(null)}><${Icon} name="x" size=${14} />Remove</button>`}</span>`}
+        <small class="hint">Shown across the top of the document, on its printed cover${project ? '' : ', and on the pitch’s card'}.</small>
+      </div>
+    </div>
+    ${choosing && html`<${ImageChooser} gid=${gid} title="Choose the cover image" onPick=${use} onClose=${() => setChoosing(false)} />`}
+  </div>`;
+}
+
 export function AddModules({ d, onClose }) {
   const { gid, modules, project } = d;
   const present = new Set(Object.values(modules).map((m) => m.type));
-  const library = MODULES.filter((x) => !present.has(x.type));
+  // Modules a document can have more than one of (like model sheets) are added from their module instead.
+  const library = MODULES.filter((x) => !present.has(x.type) && !x.multiple);
   const [picked, setPicked] = useState([]);
   const [custom, setCustom] = useState({ title: '', category: 'other' });
   const [busy, setBusy] = useState(false);

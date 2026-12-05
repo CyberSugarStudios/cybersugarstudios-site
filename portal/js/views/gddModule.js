@@ -1,5 +1,5 @@
 // One module of a design document: reading it, editing it, its guide, its sub-modules, and its comments.
-import { html, useState, useEffect } from '../../vendor/preact-htm.js';
+import { html, useState, useEffect, useRef } from '../../vendor/preact-htm.js';
 import { api } from '../store.js';
 import { moduleDef, categoryLabel, isStarted, moduleTree, makeModule, makeBlock, nextOrder, PART_KINDS, MODULE_STATUSES, LIMITS, charterFields } from '../lib/gdd.js';
 import { fmtAgo } from '../lib/dates.js';
@@ -8,11 +8,12 @@ import { userOf, nameOf, canEditProject } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Empty, Seg, go } from '../ui/components.js';
 import { toast, toastError, confirmDialog, promptDialog } from '../ui/overlays.js';
+import { imageIdsIn } from '../lib/images.js';
 import { BlockView, BlockEditor, blockEmpty, charterValues, milestoneItems, StatusTag, FrozenTag } from './gddBlocks.js';
 import { Comments } from './gddComments.js';
 import { History, ModuleSettings, deleteModuleFlow } from './gddDialogs.js';
 
-const partName = (b) => ({ text: 'Text', list: 'List', table: 'Table', loop: 'Loop', charter: 'Charter', milestones: 'Milestones' })[b.kind] ?? 'Part';
+const partName = (b) => ({ text: 'Text', list: 'List', table: 'Table', loop: 'Loop', charter: 'Charter', milestones: 'Milestones', gallery: 'Images', palette: 'Palette' })[b.kind] ?? 'Part';
 
 /** Modules in reading order, sub-modules after their parent. */
 const readingOrder = (modules) => moduleTree(modules).flatMap((c) => c.modules.flatMap((m) => [m, ...m.children]));
@@ -29,7 +30,7 @@ export function ModulePage({ d, m }) {
   const prev = order[at - 1];
   const next = order[at + 1];
   const href = (x) => `${base}/${encodeURIComponent(x.id)}`;
-  const ctx = { project, pillars: d.pillars };
+  const ctx = { gid, project, pillars: d.pillars };
   const shown = (m.blocks ?? []).filter((b) => !blockEmpty(b, ctx));
   const canChange = acc.canChange(m);
   const editors = (m.editors ?? []).map((u) => userOf(s, u)).filter(Boolean);
@@ -46,13 +47,17 @@ export function ModulePage({ d, m }) {
     }
     try { await api().updateModules(gid, [{ id: m.id, patch: { frozen: !m.frozen } }]); toast(m.frozen ? `${m.title} is unfrozen.` : `${m.title} is frozen.`); } catch (e) { toastError(e, 'That didn’t change'); }
   };
-  const addSub = async () => {
-    const title = await promptDialog({ title: `Add a sub-module to ${m.title}`, label: 'Title', placeholder: 'e.g. The attic', confirm: 'Add',
-      body: 'Sub-modules hold the detail for one part of this module. They start with the same editors.',
+  // Some modules suggest a kind of sub-module, like a model sheet for each character.
+  const special = def.subModule;
+  const addSub = async (type = 'custom') => {
+    const sheet = type !== 'custom';
+    const title = await promptDialog({ title: sheet ? `Add a ${special.label}` : `Add a sub-module to ${m.title}`, label: sheet ? 'Who or what is it for?' : 'Title',
+      placeholder: sheet ? special.hint : 'e.g. The attic', confirm: 'Add',
+      body: sheet ? `It goes in ${m.title}, with the same editors, and starts with the parts a ${special.label} needs.` : 'Sub-modules hold the detail for one part of this module. They start with the same editors.',
       validate: (x) => (!x ? 'Give it a title.' : x.length > LIMITS.title ? 'That title is too long.' : '') });
     if (!title) return;
     try {
-      const [id] = await api().addModules(gid, [makeModule('custom', { title, parentId: m.id, category: m.category, editors: m.editors ?? [], order: nextOrder(modules, { parentId: m.id }) })]);
+      const [id] = await api().addModules(gid, [makeModule(type, { title, parentId: m.id, category: m.category, editors: m.editors ?? [], order: nextOrder(modules, { parentId: m.id }) })]);
       go(`${base}/${encodeURIComponent(id)}`);
     } catch (e) { toastError(e, 'The sub-module wasn’t added'); }
   };
@@ -94,8 +99,10 @@ export function ModulePage({ d, m }) {
         ${!m.parentId && (kids.length > 0 || (canChange && !m.frozen)) && html`<section class="card"><h2>Sub-modules${kids.length > 0 && html` <span class="count">${kids.length}</span>`}</h2>
           ${kids.length ? html`<div class="mini">${kids.map((k) => html`<a key=${k.id} class="mini-row" href=${href(k)}>
             <span class="t"><b>${k.title}</b><small>${k.summary || (isStarted(k) ? '' : 'Not written yet')}</small></span><${StatusTag} m=${k} /></a>`)}</div>`
-            : html`<p class="muted">Split a big module into parts, like one per level or character.</p>`}
-          ${canChange && !m.frozen && html`<button class="btn sm secondary" style="margin-top:10px" onClick=${addSub}><${Icon} name="plus" size=${14} />Add sub-module</button>`}
+            : html`<p class="muted">${special ? `Add a ${special.label} for each one, or split this module into other parts.` : 'Split a big module into parts, like one per level or character.'}</p>`}
+          ${canChange && !m.frozen && html`<div class="row" style="margin-top:10px">
+            ${special && html`<button class="btn sm secondary" onClick=${() => addSub(special.type)}><${Icon} name="image" size=${14} />Add a ${special.label}</button>`}
+            <button class=${special ? 'btn sm ghost' : 'btn sm secondary'} onClick=${() => addSub()}><${Icon} name="plus" size=${14} />Add sub-module</button></div>`}
         </section>`}
         <${Comments} d=${d} m=${m} focus=${!!query?.c} />
       </div>
@@ -139,7 +146,15 @@ function Guide({ def, open, narrow = false }) {
 
 function ModuleEditor({ d, m, onDone }) {
   const { s, v, gid, project, acc } = d;
-  const ctx = { project, pillars: d.pillars };
+  // Images uploaded during this edit. If the edit is cancelled, or they're taken out before saving, they go.
+  const fresh = useRef(new Set());
+  const ctx = { gid, moduleId: m.id, project, pillars: d.pillars, onUploaded: (id) => fresh.current.add(id) };
+  const dropFresh = (keep = []) => {
+    for (const id of fresh.current) if (!keep.includes(id)) api().deleteImage(gid, id).catch(() => {});
+    fresh.current.clear();
+  };
+  // Leaving without saving (like following a link) also drops what was uploaded for this edit.
+  useEffect(() => () => dropFresh(), []);
   const canProject = !!project && canEditProject(s, v, project);
   // Project facts start from the project, so the editor shows what the project page shows.
   const [start] = useState(() => {
@@ -181,6 +196,7 @@ function ModuleEditor({ d, m, onDone }) {
 
   const cancel = async () => {
     if (dirty && !(await confirmDialog({ title: 'Discard your changes?', confirm: 'Discard', danger: true, body: 'What you changed since you started editing won’t be saved.' }))) return;
+    dropFresh();
     onDone();
   };
 
@@ -188,7 +204,7 @@ function ModuleEditor({ d, m, onDone }) {
     e.preventDefault();
     const title = draft.title.trim();
     if (!title) { toast('Give the module a title.', 'error'); return; }
-    if (!dirty) { onDone(); return; }
+    if (!dirty) { dropFresh(); onDone(); return; }
     if (frozen && !note.trim()) { toast('It’s frozen, so say why it’s changing.', 'error'); return; }
     const ms = draft.blocks.find((b) => b.kind === 'milestones');
     if (ms && ms.items.some((x) => (x.name.trim() && !x.date) || (!x.name.trim() && x.date))) { toast('Each milestone needs a name and a date.', 'error'); return; }
@@ -208,6 +224,7 @@ function ModuleEditor({ d, m, onDone }) {
     try {
       await api().saveModule(gid, m.id, { title, summary: draft.summary.trim(), status: draft.status, blocks },
         { base: start.version, note: note.slice(0, LIMITS.note), projectId: project?.id ?? null, projectPatch });
+      dropFresh(imageIdsIn(blocks));
       toast(`${title} saved.`);
       onDone();
     } catch (err) {

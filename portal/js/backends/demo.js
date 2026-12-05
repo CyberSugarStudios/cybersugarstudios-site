@@ -7,7 +7,7 @@ import { rid, storageGet, storageSet } from '../lib/util.js';
 import { gddTaskData } from '../lib/gdd.js';
 import { seedGdds, demoGddApi } from './demoGdd.js';
 
-const KEY = 'csPortalDemo:v4';
+const KEY = 'csPortalDemo:v5';
 const SESSION = 'csPortalDemo:who';
 
 export const DEMO_PEOPLE = [

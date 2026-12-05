@@ -1,6 +1,6 @@
 // Design documents: the categories, the module library (with guidance for each module), and the
 // starting templates. A module is a one-line summary plus a few building blocks (text, a list, a table,
-// a loop, and so on), so every module, built-in or custom, works the same way.
+// a loop, images, a palette, and so on), so every module, built-in or custom, works the same way.
 import { rid } from './util.js';
 
 export const GDD_CATEGORIES = [
@@ -30,9 +30,11 @@ export const PART_KINDS = [
   { kind: 'list', label: 'List', icon: 'list', hint: 'Named items, each with a short description' },
   { kind: 'table', label: 'Table', icon: 'checklist', hint: 'Rows with columns you name' },
   { kind: 'loop', label: 'Loop', icon: 'loop', hint: 'Steps that lead back to the start' },
+  { kind: 'gallery', label: 'Images', icon: 'image', hint: 'Concept art, references, or model sheet views' },
+  { kind: 'palette', label: 'Palette', icon: 'palette', hint: 'Colors, with a colorblind check' },
 ];
 
-export const LIMITS = { title: 120, summary: 200, text: 20000, cell: 500, itemTitle: 80, itemText: 600, rows: 100, columns: 8, items: 40, steps: 10, comment: 2000, note: 200, tagline: 160 };
+export const LIMITS = { title: 120, summary: 200, text: 20000, cell: 500, itemTitle: 80, itemText: 600, rows: 100, columns: 8, items: 40, steps: 10, comment: 2000, note: 200, tagline: 160, images: 24, caption: 120, colors: 24, colorName: 40, colorUse: 120, snapshotName: 80 };
 
 // Block factories. Library entries describe blocks with these; ids are given when a module is made.
 const text = (hint = '', label = '') => ({ kind: 'text', label, hint, text: '' });
@@ -42,6 +44,9 @@ const loop = (label = '') => ({ kind: 'loop', label, steps: [] });
 const charter = () => ({ kind: 'charter', label: '', values: {} });
 const milestones = () => ({ kind: 'milestones', label: '', items: [] });
 const choice = (name, options) => ({ name, type: 'choice', options });
+/** Images. A `sheet` lays them out side by side, like a model sheet's views; `slots` are its empty, named places. */
+const gallery = (label = '', { layout = 'grid', slots = [] } = {}) => ({ kind: 'gallery', label, layout, items: slots.map((caption) => ({ imageId: null, caption })) });
+const palette = (label = '') => ({ kind: 'palette', label, colors: [] });
 
 export const TIERS = ['Primary', 'Secondary', 'Tertiary'];
 
@@ -279,9 +284,10 @@ export const MODULES = [
   {
     type: 'characters', title: 'Characters', category: 'story',
     summary: 'Who’s in the story',
+    subModule: { type: 'modelSheet', label: 'model sheet', hint: 'e.g. Emily' },
     blocks: () => [table('', [{ name: 'Name' }, { name: 'Role' }, { name: 'Personality' }, { name: 'What they want' }])],
     guide: {
-      what: 'Who’s in the story and what drives them. Add a sub-module for each main character when they need more detail.',
+      what: 'Who’s in the story and what drives them. Add a sub-module for each main character when they need more detail, or a model sheet for how they look.',
       ask: ['Who are the main characters?', 'What does each one want?', 'How do they change?'],
       example: 'Emily | The girl who lived here | Curious, stubborn | To be remembered',
       done: ['Every main character wants something.'],
@@ -302,10 +308,10 @@ export const MODULES = [
   {
     type: 'artDirection', title: 'Art Direction', category: 'art',
     summary: 'The look, in a few words',
-    blocks: () => [text('The style, the references that capture it, and the mood.'), table('Do and don’t', [{ name: 'Do' }, { name: 'Don’t' }])],
+    blocks: () => [text('The style, the references that capture it, and the mood.'), gallery('Mood and references'), table('Do and don’t', [{ name: 'Do' }, { name: 'Don’t' }])],
     guide: {
       what: 'The look of the game, so every artist draws in the same style. Do and don’t pairs are the quickest way to keep several artists consistent.',
-      ask: ['What’s the style in a few words (hand-painted, pixel art, low-poly)?', 'Which references capture it?', 'What should we always do, and never do?'],
+      ask: ['What’s the style in a few words (hand-painted, pixel art, low-poly)?', 'Which references capture it? Add them as images.', 'What should we always do, and never do?'],
       example: 'Soft hand-painted textures with warm light against cool shadow. Do: round, friendly shapes. Don’t: pure black.',
       done: ['A new artist could match the style from this.'],
     },
@@ -313,12 +319,49 @@ export const MODULES = [
   {
     type: 'colorAccess', title: 'Color and Accessibility', category: 'art',
     summary: 'How color is used, and who can see it',
-    blocks: () => [table('Colors', [{ name: 'Color or palette' }, { name: 'Used for' }]), text('Colorblind and low-vision considerations.')],
+    blocks: () => [palette('Main palette'), table('What colors mean', [{ name: 'Color' }, { name: 'Means' }, { name: 'Also shown by' }]), text('Colorblind and low-vision considerations.')],
     guide: {
-      what: 'How color is used, and how players with colorblindness or low vision can still play. About 1 in 12 men and 1 in 200 women have some colorblindness.',
-      ask: ['Which colors mean something (danger, items, teams)?', 'Does anything rely on color alone? Add shapes, icons, or patterns too.', 'Is text readable against the background?'],
-      example: 'Warm amber | Lit rooms and safe paths. Cool blue | Shadows and danger. Danger also flickers, so it doesn’t rely on color.',
-      done: ['Nothing important relies on color alone.'],
+      what: 'How color is used, and how players with colorblindness or low vision can still play. About 1 in 12 men and 1 in 200 women have some colorblindness. Use “See it as” on the palette to check it.',
+      ask: ['Which colors mean something (danger, items, teams)?', 'Do any colors that mean different things look alike with “See it as”?', 'Does anything rely on color alone? Add shapes, icons, or patterns too.', 'Is text readable against the background?'],
+      example: 'Lamp amber | Safe, lit rooms | A warm glow and a soft hum. Night blue | Shadows and danger | Danger also flickers, so it doesn’t rely on color.',
+      done: ['The palette’s colorblind check shows no look-alikes, or each one is also shown another way.', 'Nothing important relies on color alone.'],
+    },
+  },
+  {
+    type: 'designBible', title: 'Design Bible', category: 'art',
+    summary: 'The visual rules every character, prop, and place follows',
+    subModule: { type: 'modelSheet', label: 'model sheet', hint: 'e.g. Emily' },
+    blocks: () => [text('Shape language, proportions, and how things are built, so everything looks like it belongs in the same game.'),
+      table('Scale', [{ name: 'Thing' }, { name: 'Size compared to the player' }]), gallery('Approved examples')],
+    guide: {
+      what: 'The visual rulebook: how characters, props, and places are shaped, sized, and colored, so everything looks like it belongs in the same game. Give each main character and important prop its own model sheet with “Add a model sheet.”',
+      ask: ['What shapes define the game (round and soft, or sharp and angular)?', 'How big is everything compared to the player character?', 'Which finished pieces show the style done right?', 'What would make something look out of place?'],
+      example: 'Everything in the house is built from soft rectangles with rounded corners. Furniture is drawn a little too big, the way a child remembers it. Rooms in 1998 use warm, saturated colors; rooms today use cool, faded ones.',
+      done: ['A new artist could make a prop that fits without asking.', 'Every main character has a model sheet.'],
+    },
+  },
+  {
+    type: 'modelSheet', title: 'Model Sheet', category: 'art', multiple: true,
+    summary: 'One character or prop, from every side',
+    blocks: () => [gallery('Turnaround', { layout: 'sheet', slots: ['Front', 'Three-quarter', 'Side', 'Back'] }), gallery('Expressions and poses'), palette('Colors'),
+      table('Details', [{ name: 'Detail' }, { name: 'Notes' }], [['Height', ''], ['Proportions', ''], ['Silhouette', ''], ['Materials', '']]),
+      text('What must never change, and where artists can have fun.')],
+    guide: {
+      what: 'Everything an artist or animator needs to draw one character or prop the same way every time: how it looks from each side, its exact colors, and its proportions.',
+      ask: ['How does it look from the front, side, back, and three-quarter view?', 'What are its exact colors?', 'How tall is it, and how do its parts compare (for example, how many heads tall)?', 'What must always stay the same, like a scar, a logo, or the silhouette?'],
+      example: 'Emily: 7 heads tall. Always wears Grandma June’s yellow raincoat, open, with the left pocket torn. Hair tied back today, loose in 1998.',
+      done: ['Two artists drawing from it would draw the same thing.', 'Every color is in the palette, with a name.'],
+    },
+  },
+  {
+    type: 'conceptArt', title: 'Concept Art', category: 'art', optional: true,
+    summary: 'Explorations of how the game could look',
+    blocks: () => [gallery('Concept art'), text('What each piece explores, and which ideas were kept.')],
+    guide: {
+      what: 'Early paintings and sketches that explore the look. They don’t need to be finished. Say what each one was testing, and which ideas made it into the game.',
+      ask: ['What is each piece exploring?', 'Which ideas were kept, and which were dropped?'],
+      example: 'The attic at dusk: testing warm lamp light against cold moonlight. Kept the two-light contrast; dropped the purple sky.',
+      done: ['Every piece says what it was for.'],
     },
   },
   {
@@ -455,19 +498,19 @@ const MARKET_AND_PLAN = ['marketing', 'whySucceed', 'timeline', 'openQuestions']
 export const GDD_TEMPLATES = [
   {
     id: 'narrative', label: 'Narrative', blurb: 'Story-driven games: adventures, visual novels, and walking sims.',
-    modules: [...CORE, 'coreLoop', 'mechanics', 'puzzles', 'progression', 'controls', 'hud', 'menus', 'storyOutline', 'characters', 'world', 'artDirection', 'colorAccess', 'music', 'sfx', 'voice', ...MARKET_AND_PLAN],
+    modules: [...CORE, 'coreLoop', 'mechanics', 'puzzles', 'progression', 'controls', 'hud', 'menus', 'storyOutline', 'characters', 'world', 'artDirection', 'designBible', 'colorAccess', 'music', 'sfx', 'voice', ...MARKET_AND_PLAN],
   },
   {
     id: 'action', label: 'Action', blurb: 'Games about skill and reflexes: platformers, shooters, and brawlers.',
-    modules: [...CORE, 'coreLoop', 'mechanics', 'combat', 'levels', 'progression', 'controls', 'hud', 'menus', 'artDirection', 'colorAccess', 'vfx', 'music', 'sfx', ...MARKET_AND_PLAN],
+    modules: [...CORE, 'coreLoop', 'mechanics', 'combat', 'levels', 'progression', 'controls', 'hud', 'menus', 'artDirection', 'designBible', 'colorAccess', 'vfx', 'music', 'sfx', ...MARKET_AND_PLAN],
   },
   {
     id: 'puzzle', label: 'Puzzle', blurb: 'Games about thinking: logic, physics, and systems puzzles.',
-    modules: [...CORE, 'coreLoop', 'mechanics', 'uniqueSystems', 'puzzles', 'progression', 'controls', 'hud', 'menus', 'artDirection', 'colorAccess', 'music', 'sfx', ...MARKET_AND_PLAN],
+    modules: [...CORE, 'coreLoop', 'mechanics', 'uniqueSystems', 'puzzles', 'progression', 'controls', 'hud', 'menus', 'artDirection', 'designBible', 'colorAccess', 'music', 'sfx', ...MARKET_AND_PLAN],
   },
   {
     id: 'tabletop', label: 'Tabletop', blurb: 'Board, card, and roleplaying games, printed or played online.',
-    modules: [...CORE, 'rulesOverview', 'turnStructure', 'mechanics', 'components', 'progression', 'storyOutline', 'artDirection', 'colorAccess', ...MARKET_AND_PLAN],
+    modules: [...CORE, 'rulesOverview', 'turnStructure', 'mechanics', 'components', 'progression', 'storyOutline', 'artDirection', 'designBible', 'colorAccess', ...MARKET_AND_PLAN],
   },
   {
     id: 'blank', label: 'Just the basics', blurb: 'Only the core modules. Add the rest as you need them.',
@@ -484,12 +527,16 @@ export function makeBlock(spec) {
     out.columns = b.columns.map((c) => ({ type: 'text', ...c, id: rid(5) }));
     out.rows = (b.rows ?? []).map((vals) => ({ id: rid(6), cells: Object.fromEntries(out.columns.map((c, i) => [c.id, vals[i] ?? ''])) }));
   }
+  if (b.kind === 'gallery') out.items = (b.items ?? []).map((x) => ({ ...x, id: rid(6) }));
+  if (b.kind === 'palette') out.colors = (b.colors ?? []).map((x) => ({ ...x, id: rid(6) }));
   return out;
 }
 function blankPart(kind) {
   if (kind === 'list') return list('', { item: 'Item' });
   if (kind === 'table') return table('', [{ name: 'Name' }, { name: 'Notes' }]);
   if (kind === 'loop') return loop();
+  if (kind === 'gallery') return gallery();
+  if (kind === 'palette') return palette();
   return text();
 }
 
@@ -548,6 +595,8 @@ export function moduleText(m) {
     if (b.kind === 'loop') lines.push(b.steps.map((s) => s.text).join(' → '));
     if (b.kind === 'charter') for (const [k, label] of CHARTER_FIELDS) if (b.values?.[k]) lines.push(`${label}: ${b.values[k]}`);
     if (b.kind === 'milestones') for (const it of b.items) lines.push(`${it.date || 'No date'}: ${it.name}`);
+    if (b.kind === 'gallery') for (const it of b.items) if (it.imageId) lines.push(`[Image] ${it.caption || 'No caption'}`);
+    if (b.kind === 'palette') for (const c of b.colors) lines.push(`${c.hex} ${c.name || 'Unnamed'}${c.use ? `: ${c.use}` : ''}`);
   }
   return lines.join('\n');
 }

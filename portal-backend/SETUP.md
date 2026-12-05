@@ -194,7 +194,7 @@ There's nothing more to set up. The portal makes, links, and shares each project
 
 1. In the portal, open **Projects → New project**. Leave **Create a Drive folder for this project** on, add the team members under **People and roles**, and click **Create project**.
 2. The first time, Google asks you to let the portal "see, edit, create, and delete only the specific Google Drive files you use with this app". Click **Continue**.
-3. In your Google Drive, open **CyberSugar Team Portal → (the project)**. It has a subfolder for each role. Admins can edit the whole folder. Each member can edit only the folders for their roles on that project, and the project page shows them just those.
+3. In your Google Drive, open **CyberSugar Team Portal → (the project)**. It has a subfolder for each role, and a **Design Document** folder for the design document's images. Admins can edit the whole folder. Each member can edit the folders for their roles on that project and the Design Document folder, and the project page shows them just those.
 
 **Test the upload:** open an Artist task in that project and click **Upload to Drive**. The picker opens on the Artist folder.
 
@@ -206,6 +206,7 @@ There's nothing more to set up. The portal makes, links, and shares each project
 - Renaming a project renames its folder. Deleting a project in the portal leaves its folder in your Drive.
 - Already have folders for a project? Turn the switch off and paste their links instead. For an existing project, **Edit → Use pasted folder links instead** does the same.
 - A project without folders (made with the switch off, or if Google wasn't reachable) has a **Create Drive folders** button on its page.
+- Projects made before design documents had images get their **Design Document** folder the next time you update Drive access (the pink bar asks for it).
 
 ---
 
@@ -357,7 +358,13 @@ To try it against local emulators instead of demo data, run `npm run emulators` 
 - **The design document task:** when an admin has the portal open, it gives every live project's lead a **Write the design document** task, and moves the task to the new lead if the lead changes while it's still open. Until the document exists, leads see a reminder on their dashboard and on the project page.
 - **Freezing:** the lead can freeze a module once it's settled. Its editors can't change it anymore. The lead still can, but has to give a reason, which is kept in its history.
 - **Pitches** (**Projects → Pitches**) are design documents for game ideas. Anyone can write one. Whoever writes it runs it like a lead: they choose who edits it, and they can delete it. The whole studio can read and comment on pitches. An admin can click **Make it a project** to turn a pitch into a project, which keeps the document.
-- **Deleting a project** deletes its design document too.
+- **Images in design documents:** modules like Art Direction and the model sheets have image parts. **Add images from Drive** opens Google's picker on the project's Design Document folder, to upload new images there or pick ones already in it. **From this computer** works without Drive. Either way, the portal keeps a preview of each image (up to 1280 pixels across) with the document, so everyone on the project sees it right away, even without opening Drive. Click an image to see it larger, see it as a colorblind player would, and open the full-size file in Drive. Pitches work the same way, uploading to your own Drive.
+- **Model sheets and the design bible:** the Design Bible module holds the rules every artist follows. Use **Add a model sheet** on it (or on Characters) for each character or creature: a turnaround (front, three-quarter, side, and back), expressions and poses, its colors, and its details.
+- **Palettes:** add colors by hand, with the color picker, or with **Pick colors from an image**, which suggests an image's main colors and picks the exact color wherever you click. **See it as** shows the palette the way red-blind, green-blind, and blue-blind players see it, and the portal warns when two colors that look different to most people look alike to them.
+- **Cover image:** the lead picks one under **Settings** on the document. It shows across the top of the document, on the printed cover, and on a pitch's card.
+- **Snapshots:** the lead can save a named copy of the whole document at a milestone, like "Pitch v1" or "Start of production" (**Snapshots** on the document). Anyone who reads the document can open one, read it as it was then, and see which modules have changed since. Deleting a snapshot doesn't change the document.
+- **Printing and PDFs:** **Print** on the document (or on a snapshot) lays it out with a cover, contents, and each section on its own page, in light colors. To save a PDF, choose **Save as PDF** as the printer.
+- **Deleting a project** deletes its design document too, with its images and snapshots. Files in its Drive folders stay.
 - **Profile pictures** come from Google and refresh at each sign-in. Anyone can upload their own instead under **Settings**, and switch back with **Use my Google photo**.
 - **Removing someone:** turning off a person's access keeps their name on past work. Removing them deletes their portal account and takes them off every project. Either way, the portal also takes back their access to its project folders (the next time the folders' admin updates Drive access). Neither touches their Google account or files they own.
 - **Drive storage:** project folders live in the Drive of the admin who created the project, but each uploaded file counts against the storage of whoever uploaded it.

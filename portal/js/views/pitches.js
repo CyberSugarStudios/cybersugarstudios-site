@@ -38,7 +38,8 @@ function PitchCard({ s, g }) {
   const author = userOf(s, g.author);
   const eds = (g.editors ?? []).map((u) => userOf(s, u)).filter(Boolean);
   const href = `#/pitches/${encodeURIComponent(g.id)}`;
-  return html`<article class="proj pitch">
+  return html`<article class=${g.cover?.thumb ? 'proj pitch has-cover' : 'proj pitch'}>
+    ${g.cover?.thumb && html`<a class="pitch-cover" href=${href} tabindex="-1" aria-hidden="true"><img src=${g.cover.thumb} alt="" loading="lazy" /></a>`}
     <div class="row" style="justify-content:space-between"><span class="chip tag"><${Icon} name="bulb" size=${12} />Pitch</span>
       ${g.author === s.me?.uid && html`<span class="chip team"><${Icon} name="star" size=${11} />Yours</span>`}</div>
     <h3><a href=${href}>${g.title || 'Untitled pitch'}</a></h3>

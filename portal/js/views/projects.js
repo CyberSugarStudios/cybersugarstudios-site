@@ -183,6 +183,8 @@ function ProjectDetail({ s, v, p, onEdit }) {
   const folders = TEAMS.map((t) => ({ team: t.id, url: (p.teamFolders ?? {})[t.id] }))
     .filter((f) => f.url && (whole || (member && myRoles.includes(f.team))));
   const mainFolder = p.driveFolderUrl && whole;
+  // The design document's images folder is shared with the whole team.
+  const designFolder = portal && p.designFolderUrl && (whole || member) ? p.designFolderUrl : null;
   const charter = CHARTER.filter((c) => p[c.key]);
   const links = p.links ?? [];
   const left = p.endDate ? diffDays(p.endDate, now) : null;
@@ -245,8 +247,9 @@ function ProjectDetail({ s, v, p, onEdit }) {
         <section class="card"><h2>Project files</h2>
           <div class="linklist">
             ${mainFolder && html`<a href=${p.driveFolderUrl} target="_blank" rel="noopener"><${Icon} name="drive" />Project Drive folder</a>`}
+            ${designFolder && html`<a href=${designFolder} target="_blank" rel="noopener"><${Icon} name="image" />Design document images</a>`}
             ${(p.files ?? []).map((f) => html`<a key=${f.id} href=${f.url} target="_blank" rel="noopener"><${Icon} name="link" />${f.name}</a>`)}
-            ${!mainFolder && !(p.files ?? []).length && !folders.length && html`<p class="muted">No files linked yet.${admin && !autoDriveAvailable() ? ' Add them with Edit.' : ''}</p>`}
+            ${!mainFolder && !designFolder && !(p.files ?? []).length && !folders.length && html`<p class="muted">No files linked yet.${admin && !autoDriveAvailable() ? ' Add them with Edit.' : ''}</p>`}
           </div>
           <${DriveStatus} s=${s} v=${v} p=${p} admin=${admin} />
           ${folders.length > 0 && html`<h3 class="label" style="margin:16px 0 8px">${whole ? 'Team folders' : folders.length === 1 ? 'Your role’s folder' : 'Your roles’ folders'}</h3>

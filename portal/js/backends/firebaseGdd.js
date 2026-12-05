@@ -1,6 +1,7 @@
 // Design documents in Firestore. gdds/{id} is a project's design document (same id as the project) or a
-// pitch (no project). Under it: modules (each with numbered revisions) and comments. These are loaded
-// only while someone has a design document open, not with the rest of the portal.
+// pitch (no project). Under it: modules (each with numbered revisions), comments, images (a stored preview
+// of each picture), and snapshots (named copies of the whole document). These are loaded only while
+// someone has a design document open, not with the rest of the portal; images load as they're shown.
 import * as fb from '../../vendor/firebase.js';
 
 export function gddApi({ db, uid }) {
@@ -10,6 +11,9 @@ export function gddApi({ db, uid }) {
   const rCol = (gid, mid) => fb.collection(db, 'gdds', gid, 'modules', mid, 'revisions');
   const rRef = (gid, mid, v) => fb.doc(db, 'gdds', gid, 'modules', mid, 'revisions', String(v));
   const cCol = (gid) => fb.collection(db, 'gdds', gid, 'comments');
+  const iCol = (gid) => fb.collection(db, 'gdds', gid, 'images');
+  const sCol = (gid) => fb.collection(db, 'gdds', gid, 'snapshots');
+  const smCol = (gid, sid) => fb.collection(db, 'gdds', gid, 'snapshots', sid, 'modules');
   const docs = (snap) => Object.fromEntries(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
   const now = () => Date.now();
   // One read of a query, straight from the server (a listener that stops after its first server answer).
@@ -30,13 +34,13 @@ export function gddApi({ db, uid }) {
     }
   }
 
-  // Deleting modules also deletes their versions and comments. The modules go in the first batch.
+  // Deleting modules also deletes their versions, comments, and images. The modules go in the first batch.
   async function moduleDeletes(gid, mids) {
     const ops = mids.map((mid) => (b) => b.delete(mRef(gid, mid)));
     for (const mid of mids) {
-      const [revs, comments] = await Promise.all([once(rCol(gid, mid)), once(fb.query(cCol(gid), fb.where('moduleId', '==', mid)))]);
-      revs.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
-      comments.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
+      const byModule = (col) => once(fb.query(col, fb.where('moduleId', '==', mid)));
+      const [revs, comments, images] = await Promise.all([once(rCol(gid, mid)), byModule(cCol(gid)), byModule(iCol(gid))]);
+      for (const snap of [revs, comments, images]) snap.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
     }
     return ops;
   }
@@ -157,8 +161,13 @@ export function gddApi({ db, uid }) {
     async deleteGdd(gid) {
       const mods = await once(mCol(gid));
       const ops = await moduleDeletes(gid, mods.docs.map((d) => d.id));
-      const rest = await once(cCol(gid));          // comments on modules that no longer exist
-      rest.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
+      // Comments and images left from modules that no longer exist, the cover, and every snapshot.
+      const [comments, images, snaps] = await Promise.all([once(cCol(gid)), once(iCol(gid)), once(sCol(gid))]);
+      for (const snap of [comments, images]) snap.docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
+      for (const sd of snaps.docs) {
+        (await once(smCol(gid, sd.id))).docs.forEach((d) => ops.push((b) => b.delete(d.ref)));
+        ops.push((b) => b.delete(sd.ref));
+      }
       await commitAll(ops);
       await fb.deleteDoc(gRef(gid));
     },
@@ -167,6 +176,51 @@ export function gddApi({ db, uid }) {
     async deleteGddIfAny(gid) {
       const snap = await fb.getDoc(gRef(gid)).catch(() => null);
       if (snap?.exists()) await api.deleteGdd(gid);
+    },
+
+    // ---- Images ----
+    /** Stores an image's preview. `data` is { moduleId (null for the cover), name, preview, w, h, driveId, url }. */
+    async addImage(gid, data) {
+      const ref = fb.doc(iCol(gid));
+      await fb.setDoc(ref, { driveId: '', url: '', ...data, by: uid(), at: now() });
+      return ref.id;
+    },
+    /** One image (null if it's gone). Images never change, so callers can keep them. */
+    async getImage(gid, iid) {
+      const snap = await fb.getDoc(fb.doc(iCol(gid), iid));
+      return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+    },
+    async listImages(gid) {
+      const snap = await once(iCol(gid));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+    },
+    deleteImage: (gid, iid) => fb.deleteDoc(fb.doc(iCol(gid), iid)),
+
+    // ---- Snapshots ----
+    /** Saves a named copy of the whole document. `modules` is { id: module }. */
+    async takeSnapshot(gid, { name, note = '', title = '', tagline = '', modules }) {
+      const ref = fb.doc(sCol(gid));
+      const list = Object.entries(modules);
+      const keep = ['type', 'title', 'category', 'parentId', 'order', 'summary', 'blocks', 'status', 'frozen', 'version'];
+      await commitAll([
+        (b) => b.set(ref, { name, note, title, tagline, count: list.length, by: uid(), at: now() }),
+        ...list.map(([mid, m]) => (b) => b.set(fb.doc(smCol(gid, ref.id), mid), Object.fromEntries(keep.map((k) => [k, m[k] ?? null])))),
+      ]);
+      return ref.id;
+    },
+    async listSnapshots(gid) {
+      const snap = await once(sCol(gid));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+    },
+    /** A snapshot with its modules: { snap, modules }, or null if it's gone. */
+    async getSnapshot(gid, sid) {
+      const s1 = await fb.getDoc(fb.doc(sCol(gid), sid));
+      if (!s1.exists()) return null;
+      return { snap: { id: s1.id, ...s1.data() }, modules: docs(await once(smCol(gid, sid))) };
+    },
+    async deleteSnapshot(gid, sid) {
+      const mods = await once(smCol(gid, sid));
+      await commitAll([...mods.docs.map((d) => (b) => b.delete(d.ref)), (b) => b.delete(fb.doc(sCol(gid), sid))]);
     },
 
     /** Admins: turns a pitch into a new project that uses it as its design document. */

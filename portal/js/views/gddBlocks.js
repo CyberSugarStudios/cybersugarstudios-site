@@ -1,12 +1,16 @@
 // The building blocks of a design document module: how each one reads, and how it's edited.
-// Text, lists, tables, and loops can go in any module. The charter and milestones blocks show the
-// project's own facts, so they read the same here as on the project page.
+// Text, lists, tables, loops, images, and palettes can go in any module. The charter and milestones
+// blocks show the project's own facts, so they read the same here as on the project page.
+// `ctx` carries what blocks need: { gid, project, pillars }, plus `print` when printing and, while
+// editing, { moduleId, onUploaded }.
 import { html } from '../../vendor/preact-htm.js';
 import { LIMITS, charterFields, moduleStatusLabel, isStarted } from '../lib/gdd.js';
 import { fmtFull } from '../lib/dates.js';
 import { rid, cx } from '../lib/util.js';
 import { Icon } from '../ui/icons.js';
 import { RichText, TextEditor } from '../ui/richtext.js';
+import { GalleryView, GalleryEditor } from './gddImages.js';
+import { PaletteView, PaletteEditor } from './gddPalette.js';
 
 export const docHref = (gid, projectId) => (projectId ? `#/projects/${encodeURIComponent(projectId)}/design` : `#/pitches/${encodeURIComponent(gid)}`);
 
@@ -34,6 +38,8 @@ export function blockEmpty(b, ctx) {
   if (b.kind === 'loop') return !b.steps.some((x) => x.text.trim());
   if (b.kind === 'charter') return !Object.values(charterValues(b, ctx)).some((x) => String(x ?? '').trim());
   if (b.kind === 'milestones') return !milestoneItems(b, ctx).length;
+  if (b.kind === 'gallery') return !b.items.some((i) => i.imageId);
+  if (b.kind === 'palette') return !b.colors.length;
   return true;
 }
 
@@ -72,6 +78,8 @@ export function BlockView({ b, ctx }) {
     return html`<div class="block">${label}<div class="milestones">${items.map((m) => html`<div class="milestone" key=${m.id}>
       <span class="dia" /><span class="grow"><b>${m.name}</b></span><span class="muted nowrap">${m.date ? fmtFull(m.date) : 'No date'}</span></div>`)}</div></div>`;
   }
+  if (b.kind === 'gallery') return html`<${GalleryView} b=${b} ctx=${ctx} />`;
+  if (b.kind === 'palette') return html`<${PaletteView} b=${b} ctx=${ctx} />`;
   return null;
 }
 
@@ -135,6 +143,8 @@ export function BlockEditor({ b, onChange, ctx, locked }) {
   }
 
   if (b.kind === 'table') return html`<${TableEditor} b=${b} set=${set} ctx=${ctx} />`;
+  if (b.kind === 'gallery') return html`<${GalleryEditor} b=${b} set=${set} ctx=${ctx} />`;
+  if (b.kind === 'palette') return html`<${PaletteEditor} b=${b} set=${set} ctx=${ctx} />`;
 
   if (b.kind === 'loop') {
     const setSteps = (steps) => set({ steps });
