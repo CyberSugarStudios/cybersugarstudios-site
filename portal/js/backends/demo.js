@@ -4,8 +4,10 @@
 import { DEFAULT_CONFIG, DEFAULT_SETTINGS } from '../lib/constants.js';
 import { today, addDays } from '../lib/dates.js';
 import { rid, storageGet, storageSet } from '../lib/util.js';
+import { gddTaskData } from '../lib/gdd.js';
+import { seedGdds, demoGddApi } from './demoGdd.js';
 
-const KEY = 'csPortalDemo:v3';
+const KEY = 'csPortalDemo:v4';
 const SESSION = 'csPortalDemo:who';
 
 export const DEMO_PEOPLE = [
@@ -146,8 +148,22 @@ function seed() {
       createdAt: ago(daysAgo + 8),
     });
   }
+  // Design documents: Interim's is well underway; APX and the Director's Cut don't have one yet.
+  const gddTask = (pid, team, o) => {
+    const id = `gdd-${pid}`;
+    add({ ...gddTaskData({ projectId: pid, team, lead: projects[pid].lead, startDate: d(-3) }), id, createdAt: ago(3), ...o });
+    projects[pid].gddTaskId = id;
+    return tasks[id];
+  };
+  const it = gddTask('interim', 'Artist', { status: 'doing', startDate: d(-20), createdAt: ago(20) });
+  it.subtasks.forEach((s, i) => { if (i < 4) Object.assign(s, { done: true, doneAt: ago(12 - i), doneBy: 'd-ivy' }); });
+  gddTask('apx', 'Writer');
+  gddTask('solaisdc', 'Musician');
+  projects.interim.hasGdd = true;
+  const docs = seedGdds({ projects, ago });
+
   for (const u of Object.values(users)) u.projectIds = Object.values(projects).filter((p) => p.members.includes(u.uid)).map((p) => p.id);
-  return { users, projects, tasks, config: { ...DEFAULT_CONFIG } };
+  return { users, projects, tasks, config: { ...DEFAULT_CONFIG }, ...docs };
 }
 
 export function createDemoBackend(store) {
@@ -161,20 +177,23 @@ export function createDemoBackend(store) {
     if (!me) { setState({ auth: 'signedOut', me: null, users: {}, projects: {}, tasks: {}, ready: false }); return; }
     setState({
       auth: me.status === 'active' ? 'active' : me.status === 'disabled' ? 'disabled' : 'pending',
-      me: { ...me }, users: { ...db.users }, projects: { ...db.projects }, tasks: { ...db.tasks }, config: { ...db.config }, ready: true,
+      me: { ...me }, users: { ...db.users }, projects: { ...db.projects }, tasks: { ...db.tasks }, config: { ...db.config }, ready: true, allPeople: !!me.isAdmin,
     });
   }
   const commit = () => { save(); publish(); };
   const delay = () => new Promise((r) => setTimeout(r, 60));
   const stamp = () => ({ updatedAt: Date.now(), updatedBy: who });
 
+  const gdd = demoGddApi({ db: () => db, who: () => who, commit });
+
   return {
     kind: 'demo',
+    ...gdd,
     people: () => DEMO_PEOPLE.concat([{ uid: 'd-nora', name: 'Nora Quinn', teams: [], blurb: 'New sign-in waiting for approval' }]),
     start() { setTimeout(publish, 0); },
     async signIn(uid) { who = uid; storageSet(SESSION, uid); setState({ viewAs: null }); publish(); },
     async signOut() { who = null; storageSet(SESSION, null); setState({ viewAs: null }); publish(); },
-    reset() { db = seed(); commit(); },
+    reset() { db = seed(); commit(); gdd.notifyGdd(); },
 
     async createTask(data) { await delay(); const id = rid(12); db.tasks[id] = { ...data, id, createdBy: who, createdAt: Date.now(), ...stamp() }; commit(); return id; },
     async updateTask(id, patch) { db.tasks[id] = { ...db.tasks[id], ...patch, ...stamp() }; commit(); },
@@ -183,6 +202,7 @@ export function createDemoBackend(store) {
     async createProject(data) { await delay(); const id = rid(12); db.projects[id] = { members: [], ...data, id, createdBy: who, createdAt: Date.now(), ...stamp() }; commit(); return id; },
     async updateProject(id, patch) { db.projects[id] = { ...db.projects[id], ...patch, ...stamp() }; commit(); },
     async deleteProject(id) {
+      await gdd.deleteGddIfAny(id);
       for (const t of Object.values(db.tasks)) if (t.projectId === id) delete db.tasks[t.id];
       delete db.projects[id]; commit();
     },

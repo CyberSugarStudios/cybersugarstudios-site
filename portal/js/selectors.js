@@ -141,3 +141,27 @@ export function teamFolder(p, team) {
 }
 
 export const teamIcon = (team) => teamInfo(team).icon;
+
+/**
+ * What this viewer can do with a design document (mirrors the rules). `gdd` may be null when it hasn't
+ * been started; `p` is its project, or null for a pitch.
+ */
+export function gddAccess(s, v, gdd, p) {
+  const me = s.me;
+  const uid = me?.uid;
+  const active = me?.status === 'active';
+  const acting = active && !v.viewingAs;                 // an admin viewing as a role only looks
+  const admin = acting && v.isAdmin;
+  const pitch = !p;
+  const read = active && (v.isAdmin || pitch || isMember(v, p));
+  const lead = admin || (acting && (pitch ? !!gdd && gdd.author === uid : isLeadOf(s, v, p)));
+  const editsAll = lead || (acting && read && (gdd?.editors ?? []).includes(uid));
+  const editsModule = (m) => !!m && (editsAll || (acting && read && (m.editors ?? []).includes(uid)));
+  return {
+    read, lead, editsAll, pitch, admin,
+    editsModule,
+    /** Can change what this module says right now (frozen modules: only the lead, with a reason). */
+    canChange: (m) => !!m && (lead || (editsModule(m) && !m.frozen)),
+    comment: read && acting,
+  };
+}

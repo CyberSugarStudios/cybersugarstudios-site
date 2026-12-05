@@ -18,6 +18,10 @@ rules_version = '2';
 //   people, and handing the lead to another member. Leads can't take anyone off the project.
 // - Members can add or remove only themselves from a project's team (and the project from their
 //   own list of projects at the same time). They join with roles picked from their usual ones.
+// - Design documents: a project's team reads its design document, and its lead runs it, choosing
+//   who edits which modules. Anyone can write a pitch (a design document with no project yet);
+//   the whole studio reads and comments on pitches. Frozen modules change only by their lead,
+//   with a reason. Every saved change to a module is kept as a numbered version.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -126,13 +130,103 @@ service cloud.firestore {
       let a = request.resource.data;
       return active() && b.get('lead', null) == request.auth.uid && request.auth.uid in b.members
         && !a.diff(b).affectedKeys().hasAny(['order', 'createdBy', 'createdAt', 'driveFolderId',
-             'teamFolderIds', 'driveOwner', 'driveShares', 'driveFolderUrl', 'teamFolders'])
+             'teamFolderIds', 'driveOwner', 'driveShares', 'driveFolderUrl', 'teamFolders', 'gddTaskId'])
         && a.name is string && a.name.size() > 0 && a.name.size() <= 120
         && a.status in ['planning', 'active', 'paused', 'complete', 'archived']
         && a.members is list && a.members.size() <= 200 && a.members.toSet().hasAll(b.members)
         && a.get('roles', {}) is map
         && a.get('lead', null) is string && a.lead in a.members
         && a.get('tags', []) is list && a.get('tags', []).removeAll(b.get('tags', [])).hasOnly(orgTags());
+    }
+
+    // ---- Design documents ----
+    // gdds/{id}: a project's design document (its id is the project's id), or a pitch (no project).
+    function gddPath(gid) { return /databases/$(database)/documents/gdds/$(gid); }
+    function modulePath(gid, mid) { return /databases/$(database)/documents/gdds/$(gid)/modules/$(mid); }
+
+    // Readers: the project's team and admins. Pitches: everyone whose access is on.
+    function readsGdd(g) {
+      return admin() || (active() && (g.projectId == null || memberOf(g.projectId)));
+    }
+    // Who runs it: the project's lead (a pitch's author), and admins.
+    function leadsGdd(g) {
+      return admin() || (active() && (g.projectId == null
+        ? g.get('author', null) == request.auth.uid
+        : memberOf(g.projectId) && get(projectPath(g.projectId)).data.get('lead', null) == request.auth.uid));
+    }
+    // Editors of the whole document, and of single modules, are chosen by whoever runs it.
+    function editsAllOf(g) {
+      return leadsGdd(g) || (readsGdd(g) && request.auth.uid in g.get('editors', []));
+    }
+    function editsModule(g, m) {
+      return editsAllOf(g) || (readsGdd(g) && request.auth.uid in m.get('editors', []));
+    }
+
+    function validGdd(g) {
+      return g.title is string && g.title.size() <= 120
+        && g.get('tagline', '') is string && g.get('tagline', '').size() <= 160
+        && g.get('editors', []) is list && g.get('editors', []).size() <= 50
+        && (g.projectId == null || g.projectId is string);
+    }
+
+    function validModule(m) {
+      return m.title is string && m.title.size() > 0 && m.title.size() <= 120
+        && m.summary is string && m.summary.size() <= 200
+        && m.blocks is list && m.blocks.size() <= 20
+        && m.editors is list && m.editors.size() <= 50
+        && m.status in ['draft', 'review', 'done']
+        && m.frozen is bool
+        && m.version is int
+        && (m.parentId == null || m.parentId is string)
+        && m.order is number
+        && m.category is string;
+    }
+    function contentChanged(a, b) {
+      return a.diff(b).affectedKeys().hasAny(['title', 'summary', 'blocks']);
+    }
+    // A save keeps a copy as the module's next numbered version, in the same write. A frozen module's
+    // version must say why it changed.
+    function savedVersion(gid, mid, a, b) {
+      let rev = getAfter(/databases/$(database)/documents/gdds/$(gid)/modules/$(mid)/revisions/$(string(a.version))).data;
+      return a.version == b.version + 1 && rev.by == request.auth.uid
+        && rev.title == a.title && rev.summary == a.summary && rev.blocks == a.blocks
+        && (!(b.frozen && contentChanged(a, b)) || rev.note.size() > 0);
+    }
+    // Whoever runs the document changes anything. Editors change what an unfrozen module says, and the
+    // order of sub-modules.
+    function moduleUpdateOk(gid, mid) {
+      let g = getAfter(gddPath(gid)).data;
+      let a = request.resource.data;
+      let b = resource.data;
+      return validModule(a) && a.parentId == b.parentId
+        && (a.version == b.version ? !contentChanged(a, b) : savedVersion(gid, mid, a, b))
+        && (leadsGdd(g)
+            || (editsModule(g, b) && !b.frozen && !a.frozen
+                && a.diff(b).affectedKeys().hasOnly(['title', 'summary', 'blocks', 'status', 'version', 'updatedAt', 'updatedBy', 'order'])
+                && (a.order == b.order || b.parentId != null)));
+    }
+    // New modules start at version 0. Editors of a module can add sub-modules to it, with its editors.
+    function moduleCreateOk(gid) {
+      let g = getAfter(gddPath(gid)).data;
+      let a = request.resource.data;
+      return validModule(a) && a.version == 0 && a.frozen == false
+        && (leadsGdd(g)
+            || (a.parentId != null
+                && editsModule(g, getAfter(modulePath(gid, a.parentId)).data)
+                && getAfter(modulePath(gid, a.parentId)).data.frozen == false
+                && a.editors == getAfter(modulePath(gid, a.parentId)).data.editors));
+    }
+    function moduleDeleteOk(gid) {
+      let g = get(gddPath(gid)).data;
+      return leadsGdd(g)
+        || (resource.data.parentId != null && resource.data.frozen == false
+            && editsModule(g, get(modulePath(gid, resource.data.parentId)).data));
+    }
+
+    function validComment(c) {
+      return c.text is string && c.text.size() > 0 && c.text.size() <= 2000
+        && c.moduleId is string && (c.threadId == null || c.threadId is string)
+        && c.by == request.auth.uid && c.resolved == false;
     }
 
     match /config/{docId} {
@@ -203,6 +297,57 @@ service cloud.firestore {
       allow read: if active();
       allow create, delete: if admin();
       allow update: if admin() || (active() && selfMembershipChange()) || leadEdit();
+    }
+
+    match /gdds/{gid} {
+      // Anyone signed in may learn that a project has no design document yet.
+      allow get: if resource == null ? active() : readsGdd(resource.data);
+      allow list: if readsGdd(resource.data);
+      allow create: if active() && validGdd(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.get('editors', []).size() == 0
+        && (request.resource.data.projectId == null
+            ? request.resource.data.get('author', null) == request.auth.uid
+            : request.resource.data.projectId == gid && exists(projectPath(gid)) && leadsGdd(request.resource.data));
+      allow update: if validGdd(request.resource.data) && (admin()
+        || (leadsGdd(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'tagline', 'editors', 'template', 'updatedAt', 'updatedBy']))
+        || (readsGdd(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt', 'updatedBy'])
+            && request.resource.data.updatedBy == request.auth.uid));
+      allow delete: if admin() || (resource.data.projectId == null && leadsGdd(resource.data));
+
+      match /modules/{mid} {
+        allow read: if readsGdd(get(gddPath(gid)).data);
+        allow create: if moduleCreateOk(gid);
+        allow update: if moduleUpdateOk(gid, mid);
+        allow delete: if moduleDeleteOk(gid);
+
+        match /revisions/{rid} {
+          allow read: if readsGdd(get(gddPath(gid)).data);
+          allow create: if rid == string(request.resource.data.version)
+            && request.resource.data.version is int && request.resource.data.version > 0
+            && request.resource.data.by == request.auth.uid
+            && request.resource.data.note is string && request.resource.data.note.size() <= 200
+            && getAfter(modulePath(gid, mid)).data.version == request.resource.data.version;
+          // Versions go only when their module does.
+          allow delete: if leadsGdd(get(gddPath(gid)).data)
+            || (readsGdd(get(gddPath(gid)).data) && !existsAfter(modulePath(gid, mid)));
+        }
+      }
+
+      match /comments/{cid} {
+        allow read: if readsGdd(get(gddPath(gid)).data);
+        allow create: if readsGdd(get(gddPath(gid)).data) && validComment(request.resource.data);
+        // The comment's author, or an editor of its module, can mark it resolved.
+        allow update: if readsGdd(get(gddPath(gid)).data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolved', 'resolvedBy', 'resolvedAt'])
+          && request.resource.data.resolved is bool
+          && (resource.data.by == request.auth.uid
+              || editsModule(get(gddPath(gid)).data, get(modulePath(gid, resource.data.moduleId)).data));
+        allow delete: if resource.data.by == request.auth.uid || leadsGdd(get(gddPath(gid)).data)
+          || (readsGdd(get(gddPath(gid)).data) && !existsAfter(modulePath(gid, resource.data.moduleId)));
+      }
     }
 
     match /tasks/{tid} {

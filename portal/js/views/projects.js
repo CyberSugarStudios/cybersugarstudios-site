@@ -6,12 +6,13 @@ import { api } from '../store.js';
 import { PROJECT_STATUSES, TEAMS, TEAM_IDS, projectStatusLabel, isOpen, teamInfo, inTeamOrder } from '../lib/constants.js';
 import { today, fmtFull, diffDays } from '../lib/dates.js';
 import { rid, safeUrl, driveId, cx, andList, firstName } from '../lib/util.js';
-import { allProjectsSorted, visibleTasks, userOf, nameOf, isMember, isLive, rolesOn, projectPeople, canEditProject, nameWithTitle } from '../selectors.js';
+import { allProjectsSorted, visibleTasks, userOf, nameOf, isMember, isLive, rolesOn, projectPeople, canEditProject, nameWithTitle, isLeadOf } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Progress, Empty, Seg, Switch, go } from '../ui/components.js';
 import { Modal, toast, toastError, confirmDialog } from '../ui/overlays.js';
 import { ProjectsTimeline } from './gantt.js';
 import { preloadDrive } from '../drive.js';
+import { ProjectsTabs } from './pitches.js';
 import {
   autoDriveAvailable, connectDrive, setUpProjectDrive, updateProjectDrive, accessChanges, pendingCount, isPortalFolder,
   waitingForAccess, opensWholeFolder, describeFailures, folderOwnerName,
@@ -61,6 +62,7 @@ export function ProjectsView({ s, v, route }) {
     return ts.length ? ts.filter((t) => t.status === 'done').length / ts.length : 0;
   };
   return html`<div class="page">
+    <${ProjectsTabs} on="projects" />
     <div class="page-head">
       <div><h1>Projects</h1><p>What the studio is working on. Join a project’s team to see your role’s tasks for it.</p></div>
       <div class="actions">
@@ -184,10 +186,12 @@ function ProjectDetail({ s, v, p, onEdit }) {
   const charter = CHARTER.filter((c) => p[c.key]);
   const links = p.links ?? [];
   const left = p.endDate ? diffDays(p.endDate, now) : null;
+  const gddHref = `#/projects/${encodeURIComponent(p.id)}/design`;
+  const leading = isLeadOf(s, v, p);
   const del = async () => {
     const n = Object.values(s.tasks).filter((t) => t.projectId === p.id).length;
     const ok = await confirmDialog({ title: `Delete ${p.name}?`, danger: true, confirm: 'Delete project',
-      body: `This deletes the project and its ${n} task${n === 1 ? '' : 's'} for everyone. Files in Drive aren’t touched. To keep the history, set the project to Archived instead.` });
+      body: `This deletes the project, its ${n} task${n === 1 ? '' : 's'}${p.hasGdd ? ', and its design document' : ''} for everyone. Files in Drive aren’t touched. To keep the history, set the project to Archived instead.` });
     if (!ok) return;
     try { await api().deleteProject(p.id); toast(`${p.name} deleted.`); go('#/projects'); } catch (e) { toastError(e, 'The project wasn’t deleted'); }
   };
@@ -199,6 +203,7 @@ function ProjectDetail({ s, v, p, onEdit }) {
         <p>${p.startDate ? fmtFull(p.startDate) : 'No start date'} to ${p.endDate ? fmtFull(p.endDate) : 'no end date'}${left != null && isLive(p) ? ` · ${left >= 0 ? `${left} days left` : `${-left} days past the end date`}` : ''}</p>
       </div>
       <div class="actions">
+        ${member && p.hasGdd && html`<a class="btn secondary" href=${gddHref}><${Icon} name="book" size=${16} />Design document</a>`}
         ${member && html`<a class="btn secondary" href=${`#/tasks/${encodeURIComponent(p.id)}`}><${Icon} name="tasks" size=${16} />Tasks</a>
           <a class="btn secondary" href=${`#/tasks/${encodeURIComponent(p.id)}/gantt`}><${Icon} name="gantt" size=${16} />Gantt</a>`}
         <${JoinButton} s=${s} v=${v} p=${p} />
@@ -206,6 +211,9 @@ function ProjectDetail({ s, v, p, onEdit }) {
         ${admin && html`<button class="btn danger" onClick=${del}><${Icon} name="trash" size=${16} />Delete</button>`}
       </div>
     </div>
+    ${leading && !p.hasGdd && isLive(p) && html`<div class="callout gdd-warn" style="margin-bottom:16px"><${Icon} name="book" size=${16} />
+      <span class="grow">${p.name} doesn’t have a design document yet. You’re the lead, so you start it.</span>
+      <a class="btn sm primary" href=${gddHref}>Start it</a></div>`}
     <div class="grid dash">
       <div class="stack">
         <section class="card"><h2>Project charter</h2>
@@ -221,6 +229,14 @@ function ProjectDetail({ s, v, p, onEdit }) {
         </section>
       </div>
       <div class="stack">
+        <section class="card"><h2>Design document</h2>
+          ${p.hasGdd
+            ? (member ? html`<p class="muted">What we’re making and why: the concept, pillars, mechanics, art, audio, and plan, in one place.</p>
+                <a class="btn secondary" style="margin-top:10px" href=${gddHref}><${Icon} name="book" size=${16} />Open the design document</a>`
+              : html`<p class="muted">Join the team to read it.</p>`)
+            : leading || (admin && !lead) ? html`<p class="muted">Not started yet.</p><a class="btn primary" style="margin-top:10px" href=${gddHref}><${Icon} name="book" size=${16} />Start it</a>`
+            : html`<p class="muted">Not started yet.${lead ? ` ${firstName(lead.name)}, the lead, will start it.` : ' Once the project has a lead, they’ll start it.'}</p>`}
+        </section>
         ${(links.length > 0 || canEdit) && html`<section class="card"><h2>Game links</h2>
           ${links.length ? html`<div class="linklist">${links.map((l) => html`<a key=${l.id} href=${l.url} target="_blank" rel="noopener">
             <${Icon} name="external" />${l.title}<small class="muted host">${hostOf(l.url)}</small></a>`)}</div>`

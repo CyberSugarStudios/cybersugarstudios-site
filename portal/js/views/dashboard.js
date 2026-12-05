@@ -5,10 +5,10 @@
 import { html, useState } from '../../vendor/preact-htm.js';
 import { teamInfo, isOpen, statusLabel, TEAMS, projectStatusLabel } from '../lib/constants.js';
 import { today, addDays, startOfWeek, dueText, fmt, fmtFull, fmtAgo, diffDays } from '../lib/dates.js';
-import { storageGet, storageSet, firstName, cx } from '../lib/util.js';
+import { storageGet, storageSet, firstName, cx, andList } from '../lib/util.js';
 import {
   visibleTasks, visibleUsers, workProjects, userOf, nameOf, isMine, mySubtasks, isUnassigned, isOverdue, owesFile, rolesOn,
-  sortTasks, teamFolder, subtaskProgress, isMember, allProjectsSorted,
+  sortTasks, teamFolder, subtaskProgress, isMember, allProjectsSorted, isLeadOf, isLive,
 } from '../selectors.js';
 import { Icon } from '../ui/icons.js';
 import { Avatar, Avatars, StatusChip, Due, Empty, Progress, go } from '../ui/components.js';
@@ -30,6 +30,7 @@ export function Dashboard({ s, v }) {
       <h1>${greet}, <em>${firstName(s.me.name)}</em>.</h1>
       <p class="sub">${fmtFull(today())} · ${v.viewingAs ? `Viewing as ${v.viewingAs}` : [...roles, v.isAdmin ? 'Admin' : null].filter(Boolean).join(', ') || 'No team yet'}</p>
     </div></div>
+    <${DesignDocReminders} s=${s} v=${v} />
     ${tabs.length > 1 && html`<div class="role-tabs" role="tablist" aria-label="Dashboards">
       ${tabs.map((r) => html`<button key=${r} role="tab" aria-selected=${r === current} class=${r === current ? 'on' : ''} onClick=${() => choose(r)}>
         <${Icon} name=${r === '__studio' ? 'shield' : teamInfo(r).icon} size=${16} />${r === '__studio' ? 'Studio overview' : r}</button>`)}
@@ -37,6 +38,25 @@ export function Dashboard({ s, v }) {
     ${!current ? html`<div class="card"><${Empty} title="You’re not on a team yet">An admin will add you to your team soon. Your dashboard fills in once they do.</${Empty}></div>`
       : current === '__studio' ? html`<${StudioOverview} s=${s} v=${v} />`
       : html`<${RoleDashboard} key=${current} s=${s} v=${v} role=${current} />`}
+  </div>`;
+}
+
+// Leads see which of their projects still need a design document. Admins see projects without a lead,
+// since nobody is writing those projects' design documents.
+function DesignDocReminders({ s, v }) {
+  if (v.viewingAs) return null;
+  const live = allProjectsSorted(s).filter(isLive);
+  const mine = live.filter((p) => isLeadOf(s, v, p) && !p.hasGdd);
+  const leadless = v.isAdmin ? live.filter((p) => !(p.lead && (p.members ?? []).includes(p.lead))) : [];
+  if (!mine.length && !leadless.length) return null;
+  const href = (p) => `#/projects/${encodeURIComponent(p.id)}`;
+  return html`<div class="reminders">
+    ${mine.map((p) => html`<div class="callout gdd-warn" key=${p.id}><${Icon} name="book" size=${16} />
+      <span class="grow"><b>${p.name}</b> doesn’t have a design document yet. You’re its lead, so you start it.</span>
+      <a class="btn sm primary" href=${`${href(p)}/design`}>Start it</a></div>`)}
+    ${leadless.length > 0 && html`<div class="callout"><${Icon} name="star" size=${16} />
+      <span class="grow">${leadless.length === 1 ? html`<a href=${href(leadless[0])}><b>${leadless[0].name}</b></a> doesn’t have a lead` : html`${andList(leadless.map((p) => p.name))} don’t have leads`},
+        so nobody is writing ${leadless.length === 1 ? 'its design document' : 'their design documents'}. Pick a lead with Edit on the project page.</span></div>`}
   </div>`;
 }
 

@@ -1,6 +1,6 @@
 import { html, useState, useEffect } from '../vendor/preact-htm.js';
 import { useAppState, setState, getState, api } from './store.js';
-import { viewer, nameOf } from './selectors.js';
+import { viewer, nameOf, rolesOn, isLive } from './selectors.js';
 import { TEAMS, settingsOf } from './lib/constants.js';
 import { Icon } from './ui/icons.js';
 import { Avatar, go } from './ui/components.js';
@@ -15,6 +15,10 @@ import { ProjectsView } from './views/projects.js';
 import { SettingsView } from './views/settings.js';
 import { AdminView } from './views/admin.js';
 import { AnalyticsView } from './views/analytics.js';
+import { GddRoute } from './views/gdd.js';
+import { PitchesView } from './views/pitches.js';
+import { gddTaskData } from './lib/gdd.js';
+import { today } from './lib/dates.js';
 import { preloadDrive } from './drive.js';
 import { autoDriveAvailable, foldersBehind, autoCatchUp, catchUpAll, connectDrive, describeFailures } from './driveProjects.js';
 
@@ -101,6 +105,28 @@ function myMissingProject(s) {
   return Object.values(s.projects).find((p) => (p.members ?? []).includes(me.uid) && !have.includes(p.id))?.id ?? null;
 }
 
+// Admins: every live project's lead gets a task to write its design document. If the lead changes, an
+// open task moves to the new lead (unless the old one already finished it).
+const gddTried = new Set();
+let syncingGdd = false;
+function gddTaskChange(s) {
+  if (!s.me?.isAdmin || !s.ready || !s.allPeople) return null;
+  for (const p of Object.values(s.projects)) {
+    if (!isLive(p) || !p.lead || !(p.members ?? []).includes(p.lead)) continue;
+    const lead = s.users[p.lead];
+    const roles = lead?.status === 'active' ? rolesOn(p, lead) : [];
+    if (!roles.length) continue;
+    if (!p.gddTaskId) {
+      if (!gddTried.has(p.id)) return { kind: 'create', p, team: roles[0] };
+      continue;
+    }
+    const t = s.tasks[p.gddTaskId];
+    if (!t || t.status === 'done' || t.gddLead === p.lead) continue;
+    return { kind: 'reassign', p, t, team: roles.includes(t.team) ? t.team : roles[0] };
+  }
+  return null;
+}
+
 let background = null;          // the page behind an open task
 let openedInApp = false;
 
@@ -132,7 +158,7 @@ function Shell({ s, route }) {
     return () => { document.removeEventListener('click', close); document.removeEventListener('keydown', esc); };
   }, [menu]);
 
-  useEffect(() => { window.scrollTo(0, 0); }, [page]);
+  useEffect(() => { window.scrollTo(0, 0); }, [page, bg.parts[1], bg.parts[2]]);
 
   // Drive: load Google's sign-in script early, so Drive buttons can open Google's window straight away,
   // and keep the folders this admin made shared with the right people.
@@ -159,6 +185,26 @@ function Shell({ s, route }) {
     return () => clearTimeout(timer);
   }, [s.projects, s.me]);
 
+  const [gddTick, setGddTick] = useState(0);
+  useEffect(() => {
+    const c = gddTaskChange(s);
+    if (!c || syncingGdd) return;
+    syncingGdd = true;
+    let job;
+    if (c.kind === 'create') {
+      gddTried.add(c.p.id);
+      job = api().createGddTask(c.p.id, gddTaskData({ projectId: c.p.id, team: c.team, lead: c.p.lead, startDate: today() }));
+    } else {
+      const { t, p } = c;
+      job = api().updateTask(t.id, {
+        team: c.team, assigneeIds: [p.lead], primaryAssignee: p.lead, gddLead: p.lead,
+        subtasks: (t.subtasks ?? []).map((x) => (x.done ? x : { ...x, assignee: p.lead })),
+      });
+    }
+    job.catch((e) => console.warn('Couldn’t set up the design document task', e))
+      .finally(() => { syncingGdd = false; setGddTick((x) => x + 1); });
+  }, [s.projects, s.tasks, s.users, s.allPeople, gddTick]);
+
   const closeTask = () => {
     if (openedInApp && background) history.back();
     else location.replace(task ? `#/tasks/${task.projectId}` : '#/');
@@ -172,7 +218,12 @@ function Shell({ s, route }) {
     case '': case 'dashboard': view = html`<${Dashboard} s=${s} v=${v} />`; break;
     case 'tasks': view = html`<${TasksView} s=${s} v=${v} route=${bg} />`; break;
     case 'planner': view = html`<${Planner} s=${s} v=${v} route=${bg} />`; break;
-    case 'projects': view = html`<${ProjectsView} s=${s} v=${v} route=${bg} />`; break;
+    case 'projects': view = bg.parts[2] === 'design'
+      ? html`<${GddRoute} key=${`p:${bg.parts[1]}`} s=${s} v=${v} route=${bg} />`
+      : html`<${ProjectsView} s=${s} v=${v} route=${bg} />`; break;
+    case 'pitches': view = bg.parts[1]
+      ? html`<${GddRoute} key=${`g:${bg.parts[1]}`} s=${s} v=${v} route=${bg} />`
+      : html`<${PitchesView} s=${s} v=${v} />`; break;
     case 'settings': view = html`<${SettingsView} s=${s} v=${v} />`; break;
     case 'admin': view = adminOnly(html`<${AdminView} s=${s} v=${v} route=${bg} />`); break;
     case 'analytics': view = adminOnly(html`<${AnalyticsView} s=${s} v=${v} />`); break;
@@ -190,7 +241,7 @@ function Shell({ s, route }) {
         </a>
         <nav class="mainnav" aria-label="Portal">
           ${NAV.filter((n) => !n.admin || v.isAdmin).map((n) => html`<a key=${n.id} href=${`#/${n.id}`}
-            class=${cx(page === n.id || (n.id === '' && page === 'dashboard') ? 'on' : '')} aria-current=${page === n.id ? 'page' : undefined}>
+            class=${cx(page === n.id || (n.id === '' && page === 'dashboard') || (n.id === 'projects' && page === 'pitches') ? 'on' : '')} aria-current=${page === n.id ? 'page' : undefined}>
             <${Icon} name=${n.icon} size=${17} />${n.label}${n.id === 'admin' && pendingCount ? html` <span class="pill-count" style="background:var(--brand-pink);color:#fff">${pendingCount}</span>` : ''}</a>`)}
         </nav>
         <div class="right">

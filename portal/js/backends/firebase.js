@@ -2,6 +2,7 @@
 // rules let this person read (their teams' tasks on projects they've joined; admins get everything).
 import * as fb from '../../vendor/firebase.js';
 import { DEFAULT_CONFIG, DEFAULT_SETTINGS } from '../lib/constants.js';
+import { gddApi } from './firebaseGdd.js';
 
 export function createFirebaseBackend({ config, emulator = false }, store) {
   const app = fb.initializeApp(config);
@@ -173,9 +174,11 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
 
   const uid = () => auth.currentUser?.uid;
   const stamp = () => ({ updatedAt: Date.now(), updatedBy: uid() });
+  const gdd = gddApi({ db, uid });
 
   return {
     kind: emulator ? 'emulator' : 'firebase',
+    ...gdd,
     start,
     async signIn() {
       const provider = new fb.GoogleAuthProvider();
@@ -199,7 +202,8 @@ export function createFirebaseBackend({ config, emulator = false }, store) {
     },
     updateProject: (id, patch) => fb.updateDoc(fb.doc(db, 'projects', id), { ...patch, ...stamp() }),
     async deleteProject(id) {
-      // Remove the project's tasks too (admins have them all loaded).
+      // Remove the project's design document and tasks too (admins have them all loaded).
+      await gdd.deleteGddIfAny(id);
       const ids = Object.values(getState().tasks).filter((t) => t.projectId === id).map((t) => t.id);
       for (let i = 0; i < ids.length; i += 400) {
         const batch = fb.writeBatch(db);

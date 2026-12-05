@@ -141,6 +141,8 @@ export function TaskEditor({ s, v, id, query, onClose }) {
             ? html`<textarea class="input" rows="4" placeholder="Details, links, acceptance notes…" value=${task.description} onInput=${(e) => patch({ description: e.target.value })} aria-label="Description" />`
             : html`<${EditableText} multiline value=${task.description} placeholder="Add details, links, or acceptance notes" label="Description" onCommit=${(d) => patch({ description: d })} />`}
         </div>
+        ${task.kind === 'gdd' && !isNew && html`<div class="callout ok"><${Icon} name="book" size=${16} /><span class="grow">This task is for ${project?.name ?? 'the project'}’s design document.</span>
+          <a class="btn sm secondary" href=${`#/projects/${encodeURIComponent(task.projectId)}/design`} onClick=${onClose}>Open it</a></div>`}
 
         <${Subtasks} s=${s} v=${v} task=${task} isNew=${isNew} patch=${patch} candidates=${candidates} done=${done} total=${total} attach=${attach} />
         <${Files} s=${s} task=${task} project=${project} patch=${patch} me=${me} isNew=${isNew} attach=${attach} />
