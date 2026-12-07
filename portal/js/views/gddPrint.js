@@ -62,14 +62,18 @@ export async function printDocument(d, { cover = true, unwritten = false } = {})
   window.print();
 }
 
-/** The print layout. `made` names what's happening on the cover: “Printed” or “Exported.” */
+/**
+ * The print layout. `made` names what's happening on the cover: “Printed” or “Exported.” The document,
+ * its modules, and their parts carry their ids (and each module its version), so an exported web page
+ * that someone edits can be imported back into the right places.
+ */
 export function PrintDoc({ d, tree, cover, made = 'Printed' }) {
   const { s, gdd, project, snap, gid } = d;
   const lead = project ? (project.lead ? userOf(s, project.lead) : null) : userOf(s, gdd.author);
   const ctx = { gid, project: snap ? null : project, pillars: d.pillars, print: true };
   const title = (snap?.title || gdd.title || project?.name || 'Untitled');
   const tagline = snap ? snap.tagline : gdd.tagline;
-  return html`<div class="print-doc">
+  return html`<div class="print-doc" data-gid=${gid} data-at=${String(Date.now())} data-snap=${snap?.name || undefined}>
     ${cover && html`<section class="p-cover">
       ${gdd.cover?.imageId && html`<div class="p-cover-img"><${Picture} gid=${gid} id=${gdd.cover.imageId} alt="" fit="cover" eager /></div>`}
       <p class="p-kind">${project ? 'Game design document' : 'Game pitch'}</p>
@@ -95,7 +99,7 @@ export function PrintDoc({ d, tree, cover, made = 'Printed' }) {
 
 function PrintModule({ m, ctx, sub = false }) {
   const shown = (m.blocks ?? []).filter((b) => !blockEmpty(b, ctx));
-  return html`<article class=${sub ? 'p-mod sub' : 'p-mod'}>
+  return html`<article class=${sub ? 'p-mod sub' : 'p-mod'} data-mid=${m.id} data-v=${String(m.version ?? 0)}>
     <header>${sub ? html`<h3>${m.title}</h3>` : html`<h2>${m.title}</h2>`}
       <span class="p-status">${isStarted(m) ? `${moduleStatusLabel(m.status)}${m.frozen ? ' · Frozen' : ''}` : 'Not written yet'}</span></header>
     ${m.summary && html`<p class="summary">${m.summary}</p>`}

@@ -45,37 +45,39 @@ export function blockEmpty(b, ctx) {
 
 // ---------- Reading ----------
 
+// Parts, rows, and items carry their ids (data-bid, data-rid, and so on), so an exported web page that
+// someone edits can be imported back into the right places.
 export function BlockView({ b, ctx }) {
   const label = b.label && html`<h4 class="block-label">${b.label}</h4>`;
   if (blockEmpty(b, ctx)) return null;
-  if (b.kind === 'text') return html`<div class="block">${label}<${RichText} text=${b.text} /></div>`;
+  if (b.kind === 'text') return html`<div class="block" data-bid=${b.id}>${label}<${RichText} text=${b.text} /></div>`;
   if (b.kind === 'list') {
     const items = b.items.filter((i) => i.title.trim() || i.text.trim());
-    return html`<div class="block">${label}<ol class="gdd-items">${items.map((it, i) => html`<li key=${it.id}>
+    return html`<div class="block" data-bid=${b.id}>${label}<ol class="gdd-items">${items.map((it, i) => html`<li key=${it.id} data-iid=${it.id}>
       <span class="num" aria-hidden="true">${i + 1}</span><div><b>${it.title}</b>${it.text && html`<p>${it.text}</p>`}</div></li>`)}</ol></div>`;
   }
   if (b.kind === 'table') {
     const rows = b.rows.filter((r) => Object.values(r.cells ?? {}).some((x) => String(x).trim()));
-    return html`<div class="block">${label}<div class="table-wrap"><table class="data gdd-table">
-      <thead><tr>${b.columns.map((c) => html`<th key=${c.id} scope="col">${c.name}</th>`)}</tr></thead>
-      <tbody>${rows.map((r) => html`<tr key=${r.id}>${b.columns.map((c) => {
+    return html`<div class="block" data-bid=${b.id}>${label}<div class="table-wrap"><table class="data gdd-table">
+      <thead><tr>${b.columns.map((c) => html`<th key=${c.id} scope="col" data-cid=${c.id}>${c.name}</th>`)}</tr></thead>
+      <tbody>${rows.map((r) => html`<tr key=${r.id} data-rid=${r.id}>${b.columns.map((c) => {
         const val = r.cells?.[c.id] ?? '';
         return html`<td key=${c.id}>${val && c.type !== 'text' ? html`<span class=${cx('chip', c.type === 'pillar' ? 'tag' : 'team')}>${val}</span>` : val}</td>`;
       })}</tr>`)}</tbody></table></div></div>`;
   }
   if (b.kind === 'loop') {
     const steps = b.steps.filter((x) => x.text.trim());
-    return html`<div class="block">${label}<ol class="loop-view" aria-label="A loop: after the last step, it starts again">
-      ${steps.map((x, i) => html`<li key=${x.id}><span class="num">${i + 1}</span>${x.text}</li>`)}
+    return html`<div class="block" data-bid=${b.id}>${label}<ol class="loop-view" aria-label="A loop: after the last step, it starts again">
+      ${steps.map((x, i) => html`<li key=${x.id} data-sid=${x.id}><span class="num">${i + 1}</span>${x.text}</li>`)}
       <li class="again" aria-hidden="true"><${Icon} name="loop" size=${15} />Back to 1</li></ol></div>`;
   }
   if (b.kind === 'charter') {
     const vals = charterValues(b, ctx);
-    return html`<div class="block">${label}<dl class="charter">${charterFields.filter(([k]) => vals[k]).map(([k, name]) => html`<div key=${k}><dt>${name}</dt><dd>${vals[k]}</dd></div>`)}</dl></div>`;
+    return html`<div class="block" data-bid=${b.id}>${label}<dl class="charter">${charterFields.filter(([k]) => vals[k]).map(([k, name]) => html`<div key=${k}><dt>${name}</dt><dd>${vals[k]}</dd></div>`)}</dl></div>`;
   }
   if (b.kind === 'milestones') {
     const items = [...milestoneItems(b, ctx)].sort(byDate);
-    return html`<div class="block">${label}<div class="milestones">${items.map((m) => html`<div class="milestone" key=${m.id}>
+    return html`<div class="block" data-bid=${b.id}>${label}<div class="milestones">${items.map((m) => html`<div class="milestone" key=${m.id} data-iid=${m.id}>
       <span class="dia" /><span class="grow"><b>${m.name}</b></span><span class="muted nowrap">${m.date ? fmtFull(m.date) : 'No date'}</span></div>`)}</div></div>`;
   }
   if (b.kind === 'gallery') return html`<${GalleryView} b=${b} ctx=${ctx} />`;

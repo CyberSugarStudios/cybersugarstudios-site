@@ -30,7 +30,8 @@ export function inlineParts(s) {
 
 /**
  * The stored text as blocks: { type: 'p' | 'quote', lines }, { type: 'h', level: 1 | 2, text }, and
- * { type: 'ul' | 'ol', items }. Lines and items are still marked up; inlineParts reads them.
+ * { type: 'ul' | 'ol', items }. Lines and items are still marked up; inlineParts reads them. Each block
+ * also says which of the text's lines it came from: `from` up to (not including) `to`.
  */
 export function richBlocks(text) {
   const blocks = [];
@@ -38,29 +39,34 @@ export function richBlocks(text) {
   let para = null;
   let list = null;
   let quote = null;
-  const flushPara = () => { if (para) { blocks.push({ type: 'p', lines: para }); para = null; } };
+  const flushPara = () => { if (para) { blocks.push(para); para = null; } };
   const flushList = () => { if (list) { blocks.push(list); list = null; } };
-  const flushQuote = () => { if (quote) { blocks.push({ type: 'quote', lines: quote }); quote = null; } };
+  const flushQuote = () => { if (quote) { blocks.push(quote); quote = null; } };
   const flush = () => { flushPara(); flushList(); flushQuote(); };
-  for (const raw of text.replace(/\r/g, '').split('\n')) {
+  text.replace(/\r/g, '').split('\n').forEach((raw, i) => {
     const line = raw.trimEnd();
     let m;
-    if (!line.trim()) { flush(); continue; }
-    if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flush(); blocks.push({ type: 'h', level: m[1].length === 1 ? 1 : 2, text: m[2] }); continue; }
+    if (!line.trim()) { flush(); return; }
+    if ((m = line.match(/^(#{1,3})\s+(.*)$/))) { flush(); blocks.push({ type: 'h', level: m[1].length === 1 ? 1 : 2, text: m[2], from: i, to: i + 1 }); return; }
     if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) {
       flushPara(); flushQuote();
-      if (list?.type !== 'ul') { flushList(); list = { type: 'ul', items: [] }; }
-      list.items.push(m[1]); continue;
+      if (list?.type !== 'ul') { flushList(); list = { type: 'ul', items: [], from: i }; }
+      list.items.push(m[1]); list.to = i + 1; return;
     }
     if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
       flushPara(); flushQuote();
-      if (list?.type !== 'ol') { flushList(); list = { type: 'ol', items: [] }; }
-      list.items.push(m[1]); continue;
+      if (list?.type !== 'ol') { flushList(); list = { type: 'ol', items: [], from: i }; }
+      list.items.push(m[1]); list.to = i + 1; return;
     }
-    if ((m = line.match(/^>\s?(.*)$/))) { flushPara(); flushList(); (quote ??= []).push(m[1]); continue; }
+    if ((m = line.match(/^>\s?(.*)$/))) {
+      flushPara(); flushList();
+      quote ??= { type: 'quote', lines: [], from: i };
+      quote.lines.push(m[1]); quote.to = i + 1; return;
+    }
     flushList(); flushQuote();
-    (para ??= []).push(line);
-  }
+    para ??= { type: 'p', lines: [], from: i };
+    para.lines.push(line); para.to = i + 1;
+  });
   flush();
   return blocks;
 }

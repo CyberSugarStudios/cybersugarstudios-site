@@ -754,6 +754,20 @@ table.gdd-table select.input { min-width: 120px; }
 .tpl span { font-size: .9rem; }
 .export-formats { display: grid; gap: 8px; }
 .export-format b small { font-weight: 500; }
+/* Importing an edited web page export */
+.file-pick { justify-self: start; cursor: pointer; }
+.file-pick.disabled { opacity: .6; pointer-events: none; }
+.imp-list { display: grid; gap: 8px; max-height: 52vh; overflow-y: auto; padding-right: 2px; }
+.imp-mod { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--surface); }
+.imp-mod.on { border-color: var(--line-strong); }
+.imp-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; cursor: pointer; }
+.imp-head input { width: 16px; height: 16px; accent-color: var(--accent); }
+.imp-warn { margin: 6px 0 0; color: var(--overdue); }
+.imp-changes { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.imp-changes li { display: grid; gap: 3px; min-width: 0; }
+.imp-diff { max-height: 180px; padding: 8px 10px; font-size: .85rem; }
+.imp-skipped summary { cursor: pointer; color: var(--muted); font-weight: 700; }
+.imp-skipped ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: .9rem; display: grid; gap: 4px; }
 .leaving-list { display: grid; gap: 6px; }
 .leaving-row { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
 .leaving-row > svg { color: var(--accent); flex: none; }

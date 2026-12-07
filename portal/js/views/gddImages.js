@@ -78,7 +78,7 @@ export function GalleryView({ b, ctx }) {
   const sheet = b.layout === 'sheet';
   // One image on its own is shown whole, not cropped to a tile.
   const whole = sheet || items.length === 1;
-  return html`<div class="block">
+  return html`<div class="block" data-bid=${b.id}>
     ${b.label && html`<h4 class="block-label">${b.label}</h4>`}
     <div class=${cx('gallery', sheet ? 'sheet' : items.length === 1 ? 'single' : 'grid')} style=${sheet ? `--cols:${Math.min(items.length, 6)}` : undefined}>
       ${items.map((it, i) => html`<figure key=${it.id}>

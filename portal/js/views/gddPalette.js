@@ -51,7 +51,7 @@ export function PaletteView({ b, ctx }) {
   const [vision, setVision] = useState('typical');
   const colors = b.colors.filter((c) => normalizeHex(c.hex));
   const shown = (hex) => simulate(hex, vision);
-  return html`<div class="block palette-block">
+  return html`<div class="block palette-block" data-bid=${b.id}>
     <div class="row palette-head">${b.label && html`<h4 class="block-label">${b.label}</h4>`}<span class="grow" />
       ${!ctx.print && colors.length > 1 && html`<span class="see-as"><small class="muted">See it as</small><${Seg} label="See the palette as" value=${vision} onChange=${setVision}
         options=${VISION.map((x) => ({ id: x.id, label: x.label }))} /></span>`}</div>
